@@ -655,12 +655,16 @@ fn missing_native_features_prevent_reuse() {
     assert!(app.capabilities().is_subset(&host.capabilities()));
     app.prepare_editor = true;
     app.archive_plan.clipboard_writer = true;
+    app.archive_plan.mac_table = true;
     let missing = app
         .capabilities()
         .difference(&host.capabilities())
         .copied()
         .collect::<Vec<_>>();
-    assert_eq!(missing, ["core.clipboard_writer", "prepare_editor"]);
+    assert_eq!(
+        missing,
+        ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
+    );
 }
 
 #[test]
