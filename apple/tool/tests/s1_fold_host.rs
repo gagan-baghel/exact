@@ -385,7 +385,8 @@ final class SessionView: UIView {
   var applyingFieldRevision = false
   var viewportInsets = UIEdgeInsets.zero
   var viewportUpdatePending = false
-  var acknowledgement: UInt64?
+  var acknowledgement: CFRunLoopObserver?
+  var acknowledgeViewport: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?
   var restoredPlacements: [CGSize] = []
   var contentRect: CGRect { bounds }
   var queries: [UInt32] = []
@@ -1240,6 +1241,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
     let chain = concat!(
+        include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
         include_str!("../../swift/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),

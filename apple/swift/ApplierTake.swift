@@ -282,6 +282,7 @@ extension SessionView {
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       self.acknowledgement = nil
+      saveViewportAcknowledgement(self, nil)
       settleSheetReturn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
@@ -318,6 +319,7 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
+    saveViewportAcknowledgement(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
     if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }

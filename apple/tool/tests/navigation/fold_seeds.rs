@@ -729,6 +729,12 @@ pub fn compile_seeds(
             "page ran ahead of a pending display resize",
         ),
         (
+            "old_columns",
+            "host.layoutEntries(containersOnly: true)",
+            "",
+            "detail used its old column at transition completion",
+        ),
+        (
             "late_owner",
             "OwnerReport.forContent(content).deliver(content)",
             "host.scheduleOwnerReport(content)",

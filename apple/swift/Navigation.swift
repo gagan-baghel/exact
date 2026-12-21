@@ -238,11 +238,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           pushAnimated(destination, group.last, on: nav)
           continue
         }
-        // Placement reads the first controller's safe area before bar items are installed.
-        if nav.topViewController == nil, hidesNavigationBar(self, group) {
-          nav.isNavigationBarHidden = true
-        }
-        nav.setViewControllers(stack, animated: false)
+        installStack(stack, on: nav, entries: group)
       }
       nav.view.layoutIfNeeded()
     }
@@ -304,6 +300,17 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     else { return false }
     pendingPops[outlet] = destination
     return true
+  }
+
+  func installStack(
+    _ stack: [UIViewController], on nav: UINavigationController,
+    entries: @autoclosure () -> [ExactSceneEntry]
+  ) {
+    // Placement reads the first controller’s safe area before bar items are installed.
+    if nav.topViewController == nil, hidesNavigationBar(self, entries()) {
+      nav.isNavigationBarHidden = true
+    }
+    nav.setViewControllers(stack, animated: false)
   }
 
   func columnStack(

@@ -352,9 +352,15 @@ class ScreenController: LaunchScreen {
       to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
     ) {
       super.viewWillTransition(to: size, with: coordinator)
+      guard view.bounds.size != size else { return }
       guard
         rotatesViewport(from: view.bounds.size, to: size, transform: coordinator.targetTransform)
-      else { return }
+      else {
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+          self?.sessions.forEach { flushWindowResize($0) }
+        })
+        return
+      }
       for session in sessions where usesOwnerViewport(session) {
         let prior = session.bounds.size
         session.rotatingFrom = prior
@@ -670,6 +676,7 @@ private func applyWindowAccent(_: some UIView) {}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+private func flushWindowResize(_: some UIView) {}
 private func flushWindowOwner(_: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}

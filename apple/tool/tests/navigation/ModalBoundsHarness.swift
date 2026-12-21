@@ -422,6 +422,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             makeNavController: { _ in UINavigationController() })
         }
         installColumns()
+        check(
+          pages[1].navigationController?.isNavigationBarHidden == true, "new detail reserved a bar")
         check(sidebar.view.frame == initial, "missed reported columns")
         host.reportedColumns = []
         columns.layoutColumns(host, outlet: 100)

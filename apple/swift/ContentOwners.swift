@@ -10,7 +10,7 @@ private final class OwnerReport {
   var lastSize: CGSize?
   var pending: (node: UInt32, generation: UInt32, visit: UInt64, route: UInt32)?
 
-  func deliver(_ content: SceneContent) {
+  func deliver(_ content: SceneContent, publish: @MainActor (SessionView) -> Void = { $0.take() }) {
     guard let mount = pending else { return }
     // Applying a new scene can itself cause the next layout.
     pending = nil
@@ -24,7 +24,7 @@ private final class OwnerReport {
     if current.modal_group != 0 { lastSize = content.bounds.size }
     host.reportContentOwner(
       content, rect: host.entryContent(current), node: mount.node, generation: mount.generation,
-      session: session)
+      session: session, publish: publish)
     // A bottom inset can change without moving the route or resizing its content.
     refreshFitOwner(host, mount.node)
   }
@@ -58,6 +58,22 @@ private final class OwnerReport {
     content.bounds.size == host.bounds.size, content.host === host
   else { return }
   OwnerReport.forContent(content).deliver(content)
+}
+
+// The window revision can replace the stacks. Measure the pages it mounted
+// together, after the engine has supplied the new column widths.
+@MainActor func flushResizedPages(_ host: SessionView) {
+  host.layoutEntries(containersOnly: true)
+  host.layoutIfNeeded()
+  var changed = false
+  for page in host.controllers.values {
+    guard let content = page.viewIfLoaded as? SceneContent, content.window != nil else { continue }
+    OwnerReport.forContent(content).deliver(content) { _ in changed = true }
+  }
+  if changed {
+    host.acknowledgeViewport?(host.acknowledgement, .beforeWaiting)
+    host.take()
+  }
 }
 
 @MainActor func flushOwnerLayout(_ host: SessionView, _ revision: Revision) -> Bool {
@@ -122,7 +138,7 @@ extension SessionView {
 
   func reportContentOwner(
     _ content: UIView, rect: CGRect, node: UInt32, generation: UInt32,
-    session: UnsafeMutableRawPointer
+    session: UnsafeMutableRawPointer, publish: @MainActor (SessionView) -> Void = { $0.take() }
   ) {
     let bounds = content.bounds
     guard bounds.width > 0, bounds.height > 0, rect.width > 0, rect.height > 0 else { return }
@@ -145,7 +161,7 @@ extension SessionView {
     if result > 0, acknowledgement != nil, isPushing(controller) {
       pendingPushOwner = controller
     }
-    if result > 0 || measured { take() }
+    if result > 0 || measured { publish(self) }
     // Cover can change only the inset terms, with no new scene to take.
     if result == 0 { refreshScrollTerms(self, within: content) }
   }

@@ -1018,6 +1018,25 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     }
   }
 #endif
+
+@MainActor func saveViewportAcknowledgement(
+  _ host: SessionView, _ handler: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?
+) {
+  host.acknowledgeViewport = handler
+}
+
+@MainActor func flushWindowResize(_ host: SessionView) {
+  guard host.viewportUpdatePending, !host.applyingFieldRevision else { return }
+  // A hinge report can still hold the preceding scene. Use its normal
+  // acknowledgement so a moving bar or dialog can still defer publication.
+  host.acknowledgeViewport?(host.acknowledgement, .beforeWaiting)
+  guard host.acknowledgement == nil, host.session != nil else { return }
+  host.publishPendingViewport()
+  flushResizedPages(host)
+}
+
+private func flushResizedPages(_: some UIView) {}
+
 extension SessionView {
   var viewportCover: Bool {
     session.map(exact_session_viewport_cover) ?? false

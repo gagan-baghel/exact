@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor func hidesNavigationBar(_ host: SessionView, _ entries: [ExactSceneEntry]) -> Bool {
+  entries.count == 1 && entries.first?.node == 30 && entries.first?.column == 1
+}
+
 @MainActor func engineSplitColumnFrames(_ host: SessionView, activeCols: [UInt32], height: CGFloat)
   -> [CGRect]
 {

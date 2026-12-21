@@ -149,7 +149,7 @@ final class SplitHost {
           continue
         }
       }
-      nav.setViewControllers(visible, animated: false)
+      view.installStack(visible, on: nav, entries: entries.filter { $0.column == col })
     }
     place(view, outlet, activeCols, frames)
     for col in activeCols {

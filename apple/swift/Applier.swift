@@ -358,6 +358,7 @@ final class SessionView: UIView {
     @inline(__always) func keepsDepartingAttachment(_ layer: CALayer) -> Bool { false }
   #endif
   #if VIEWPORT
+    var acknowledgeViewport: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?
     var rotatingFrom: CGSize?
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
 
@@ -812,6 +813,7 @@ final class SessionView: UIView {
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
+    saveViewportAcknowledgement(self, nil)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
@@ -1054,6 +1056,9 @@ private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
+func saveViewportAcknowledgement(
+  _: some UIView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?
+) {}
 private func disposeAccess(_: some UIView) {}
 private func disposeVideoViews(_: some UIView) {}
 private func beginHatchDispose(_: some UIView) -> Bool { true }

@@ -32,7 +32,8 @@ applier_lines = 19500
 # One step covers inline caret placement beside floating keyboards on either scroll axis (LLP 1263.002 D2).
 # One step covers ordinary UIKit dialog measurement and shared controller reporting (LLP 1245.000 S3).
 # One step covers idempotent UIKit button face and plain disabled-appearance tracking.
-swift_lines = 28500
+# One step covers window and column measurements during UIKit size transitions (LLP 1245.000 S3).
+swift_lines = 29000
 
 [device.hello]
 owed = 3781968

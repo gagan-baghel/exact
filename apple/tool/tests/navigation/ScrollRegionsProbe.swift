@@ -125,7 +125,8 @@ final class SessionView: UIView {
   var scrollInsets = ViewportScrollInsets()
   var viewport = CGSize.zero
   var rotatingFrom: CGSize?
-  var acknowledgement: UInt64?
+  var acknowledgement: CFRunLoopObserver?
+  var acknowledgeViewport: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?
   var font: Float = 16
   var viewportInsets = UIEdgeInsets.zero
   var viewportUpdatePending = false
