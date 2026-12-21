@@ -295,3 +295,46 @@ component App:
     missing["rows"] = json!("absent");
     assert!(config(missing).unwrap().validate_workspace(&plan).is_err());
 }
+
+#[test]
+fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let source = include_str!("words/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut config = MacosAppConfig::parse_json(include_str!("words/app.json"), "Words").unwrap();
+    for (old, new) in [
+        (" id=\"word-heading\"", ""),
+        ("id=\"meaning-heading\"", "id=\"reads\""),
+        ("thead:", "thead:\n              tr:\n                th id=\"extra\":\n                  text \"Second\""),
+        ("                  td:\n                    text w.last\n", ""),
+        ("text \"Meaning\"", "button press=sort(\"reads\"):\n                    text \"A\"\n                  button press=sort(\"last\"):\n                    text \"B\""),
+        ("text w.meaning", "button press=select(w.id, w.meaning):\n                      text w.meaning"),
+        ("button press=select(w.id, w.meaning)", "column"),
+    ] {
+        let bad = source.replacen(old, new, 1);
+        assert_ne!(bad, source);
+        let mutated = contract::compile(&bad).unwrap();
+        let error = config.validate_workspace(&mutated).unwrap_err();
+        assert!(error.contains("workspace.rows"), "{error}");
+    }
+    for root in [Some("vocabulary"), Some("words"), None] {
+        if let Some(id) = root {
+            config.workspace.as_mut().unwrap().rows = id.into();
+        } else {
+            config.workspace = None;
+        }
+        config.validate_workspace(&plan).unwrap();
+        for release in [true, false] {
+            let (selected, args) = preview_recipe_args(&plan, &config, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            let explicit = root == Some("vocabulary");
+            assert_eq!(selected.workspace, root.is_some());
+            assert_eq!(args.iter().any(|s| s.contains("exact_mac_table")), explicit);
+            assert_eq!(swift.contains("macAscending"), explicit);
+            assert_eq!(
+                swift.contains(r#"["word-heading","meaning-heading","reads","last"]"#),
+                explicit
+            );
+        }
+    }
+}

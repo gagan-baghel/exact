@@ -220,6 +220,9 @@ fn main() {
         let Some(prop) = state["prop"].as_str() else {
             continue;
         };
+        if state["feature"] == "mac_table" && env::var_os("CARGO_CFG_EXACT_MAC_TABLE").is_none() {
+            continue;
+        }
         let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
         let id = id.expect("a state's property is in the kernel schema") as u16;
         let word = state["word"].as_str().unwrap_or_default();

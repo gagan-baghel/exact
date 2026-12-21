@@ -1352,3 +1352,110 @@ pub fn foreground_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
                 }
         })
 }
+
+/// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
+/// projection. A table has a fixed header and one keyed row template.
+#[cfg(not(exact_core_product))]
+pub fn workspace_columns(
+    p: &Plan,
+    table: NodesId,
+) -> Result<alloc::vec::Vec<alloc::string::String>, &'static str> {
+    use crate::sites::{enclosing_row, literal_text};
+    use alloc::vec::Vec;
+    let root = p.node(table);
+    if root.node_type == NodeType::ScrollView as u8 {
+        return Ok(Vec::new());
+    }
+    let tag = |id| literal_text(p, &p.node(id), PropId::SemanticTag);
+    let mut children = alloc::vec![Vec::new(); p.nodes.len()];
+    for (index, node) in p.nodes.iter().enumerate() {
+        if let Some(parent) = enclosing_row(p, &node) {
+            children[parent.0 as usize].push(NodesId(index as u32));
+        }
+    }
+    for siblings in &mut children {
+        siblings.sort_by_key(|&id| p.node(id).order);
+    }
+    let children = |parent: NodesId| children[parent.0 as usize].as_slice();
+    let Some(scroll) = root
+        .parent
+        .filter(|&id| p.node(id).node_type == NodeType::ScrollView as u8)
+    else {
+        return Err("name a scroll or a table directly inside a scroll");
+    };
+    if tag(table) != Some("table") || children(scroll) != [table] {
+        return Err("give the workspace table its own scroll");
+    }
+    let &[head, body] = children(table) else {
+        return Err("supply one thead and one tbody");
+    };
+    let (&[header], &[row]) = (children(head), children(body)) else {
+        return Err("supply one header row and one keyed body row template");
+    };
+    if tag(head) != Some("thead")
+        || tag(body) != Some("tbody")
+        || tag(header) != Some("tr")
+        || tag(row) != Some("tr")
+        || [table, head, body, header, row]
+            .iter()
+            .any(|&id| crate::has_press_action(p, &p.node(id)))
+        || [head, body, header]
+            .iter()
+            .any(|&id| p.node(id).arm != root.arm)
+        || !p.node(row).arm.is_some_and(|a| {
+            let region = p.region(p.arm(a).region);
+            region.kind == exact_plan::RegionKind::Each
+                && region.parent == Some(body)
+                && region.key.len != 0
+        })
+    {
+        return Err("use a fixed thead and a keyed for directly inside tbody");
+    }
+    let headers = children(header);
+    let cells = children(row);
+    if headers.is_empty() || cells.len() != headers.len() {
+        return Err("give each header one matching body cell");
+    }
+    let buttons = |cell| {
+        let mut count = 0;
+        let mut pending = children(cell).to_vec();
+        while let Some(child) = pending.pop() {
+            let node = p.node(child);
+            if crate::has_press_action(p, &node) {
+                if node.parent != Some(cell) || !crate::sites::press_handler(p, &node) {
+                    return Err("put each button directly inside its cell");
+                }
+                count += 1;
+            }
+            pending.extend_from_slice(children(child));
+        }
+        Ok(count)
+    };
+    let mut ids = Vec::new();
+    let mut actions = 0;
+    for (&th, &td) in headers.iter().zip(cells) {
+        for (id, parent, kind) in [(th, header, "th"), (td, row, "td")] {
+            let cell = p.node(id);
+            if cell.parent != Some(parent)
+                || tag(id) != Some(kind)
+                || crate::has_press_action(p, &cell)
+                || node_bindings(p, &cell)
+                    .any(|b| b.is_prop(PropId::ColSpan) || b.is_prop(PropId::RowSpan))
+            {
+                return Err("use fixed th and td cells without spans");
+            }
+        }
+        let name = literal_text(p, &p.node(th), PropId::Id)
+            .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control) && !ids.contains(s))
+            .ok_or("give each th a distinct, nonempty literal id")?;
+        ids.push(name);
+        if buttons(th)? > 1 {
+            return Err("give a sortable th a single button");
+        }
+        actions += buttons(td)?;
+    }
+    if actions != 1 {
+        return Err("put one selection button in a body cell");
+    }
+    Ok(ids.into_iter().map(alloc::string::String::from).collect())
+}

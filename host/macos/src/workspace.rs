@@ -3,7 +3,7 @@ use crate::MacosAppConfig;
 use exact_apple_tool::reject_if;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,67 +25,72 @@ impl WorkspaceConfig {
             .chain(&self.unsaved_indicator)
     }
 
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<BTreeSet<&str>, String> {
         reject_if!(self.panes.len() < 2 || self.dividers.len() + 1 != self.panes.len() =>
             "host.macos.workspace needs two or more panes with one divider between adjacent panes");
         let mut names = BTreeSet::new();
         for id in self.identifiers() {
-            reject_if!(id.trim().is_empty() || id.contains(char::is_control) || !names.insert(id) =>
+            reject_if!(id.trim().is_empty() || id.contains(char::is_control) || !names.insert(id.as_str()) =>
                 "host.macos.workspace must reference distinct, nonempty testId values");
         }
-        Ok(())
+        Ok(names)
     }
 }
 
 impl MacosAppConfig {
     pub fn validate_workspace(&self, plan: &Plan) -> Result<(), String> {
-        use exact_apple_tool::selection::literal_string;
-        use exact_plan::BindingKind;
-        use exact_schema::{
-            NodeType::{self, Control, ScrollView, TextInput, View},
-            PropId,
+        self.workspace_columns(plan).map(drop)
+    }
+
+    pub(crate) fn workspace_columns(&self, plan: &Plan) -> Result<Vec<String>, String> {
+        use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
+        use exact_schema::{NodeType, PropId};
+        use NodeType::{Control, TextInput, View};
+        let Some(w) = &self.workspace else {
+            return Ok(Vec::new());
         };
-        let Some(workspace) = &self.workspace else {
-            return Ok(());
-        };
-        workspace.validate()?;
-        let mut names = BTreeMap::new();
-        for node in plan.nodes.iter() {
-            let property = |prop: PropId| {
-                node.bindings
-                    .iter()
-                    .map(|id| plan.binding(id))
-                    .find(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
-                    .and_then(|b| literal_string(plan, b.expr))
+        let mut missing = w.validate()?;
+        let mut columns = Vec::new();
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let property = |prop| {
+                node_bindings(plan, &node)
+                    .find(|b| b.is_prop(prop))
+                    .and_then(|b| b.direct_text(plan))
             };
-            if let Some(id) = property(PropId::TestId) {
-                let kind = (NodeType::from_wire(node.node_type), property(PropId::Type));
-                reject_if!(names.insert(id, kind).is_some()
-                    && workspace.identifiers().any(|name| name == id) =>
+            let Some(id) = property(PropId::TestId) else {
+                continue;
+            };
+            if !missing.remove(id) {
+                reject_if!(w.identifiers().any(|name| name == id) =>
                     "host.macos.workspace testId {id:?} occurs more than once");
+                continue;
             }
-        }
-        for id in workspace.identifiers() {
-            let &(kind, ty) = names.get(id.as_str()).ok_or_else(|| {
-                format!("host.macos.workspace references missing literal testId {id:?}")
-            })?;
-            let (valid, description) = if workspace.panes.contains(id) {
+            let kind = NodeType::from_wire(node.node_type);
+            let ty = property(PropId::Type);
+            let (valid, description) = if w.rows == id {
+                columns = workspace_columns(plan, exact_plan::NodesId(index as u32))
+                    .map_err(|e| format!("host.macos.workspace.rows {id:?}: {e}"))?;
+                continue;
+            } else if w.panes.iter().any(|s| s == id) {
                 (kind == Some(View), "pane")
-            } else if workspace.dividers.contains(id) {
+            } else if w.dividers.iter().any(|s| s == id) {
                 (kind == Some(Control) && ty == Some("range"), "range input")
-            } else if *id == workspace.rows {
-                (kind == Some(ScrollView), "scroll")
-            } else if *id == workspace.document_field || *id == workspace.document_title {
+            } else if w.unsaved_indicator.as_deref() == Some(id) {
+                continue;
+            } else {
                 (
                     kind == Some(TextInput) && ty != Some("password"),
                     "text field",
                 )
-            } else {
-                continue;
             };
             reject_if!(!valid =>
                 "host.macos.workspace testId {id:?} requires a {description}, found {kind:?} {ty:?}");
         }
-        Ok(())
+        if let Some(id) = missing.first() {
+            return Err(format!(
+                "host.macos.workspace references missing literal testId {id:?}"
+            ));
+        }
+        Ok(columns)
     }
 }

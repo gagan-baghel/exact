@@ -897,6 +897,7 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub mac_table: bool,
     pub selection_events: bool,
     pub mac_replacements: bool,
     pub markdown_runs: bool,
@@ -1031,6 +1032,7 @@ fn host_cfgs(
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.mac_table, "exact_mac_table"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

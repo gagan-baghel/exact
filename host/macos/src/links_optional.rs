@@ -338,7 +338,17 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
-        let mask = exact_scene::state::SELECTED | exact_scene::state::PRESSED;
+        use exact_scene::state::*;
+        let mask = SELECTED | PRESSED;
+        swift.push_str(include_str!("../swift/Workspace.swift"));
+        swift_sources!(swift; selected.archive_plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
+            else include_str!("../swift/WorkspaceList.swift"));
+        if selected.archive_plan.mac_table {
+            let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
+            writeln!(swift, "let macTableIDs = {ids}").unwrap();
+            writeln!(swift, "let macAscending: UInt32 = {SORTASCENDING}").unwrap();
+            writeln!(swift, "let macDescending: UInt32 = {SORTDESCENDING}").unwrap();
+        }
         writeln!(swift, "let macTableSelectionMask: UInt32 = {mask}").unwrap();
     }
     let key_view = if selected.field {

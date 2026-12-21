@@ -929,6 +929,22 @@
       "name": "customRadioGroup",
       "uikit": "",
       "source": "A radio group with appearance: none keeps its individual buttons even when each button has a platform face."
+    },
+    {
+      "name": "sortAscending",
+      "prop": "accessibilitySort",
+      "feature": "mac_table",
+      "word": "ascending",
+      "uikit": "",
+      "source": "The AppKit workspace header indicates ascending order (LLP 1115.002)."
+    },
+    {
+      "name": "sortDescending",
+      "prop": "accessibilitySort",
+      "feature": "mac_table",
+      "word": "descending",
+      "uikit": "",
+      "source": "The AppKit workspace header indicates descending order (LLP 1115.002)."
     }
   ],
   "relations": [

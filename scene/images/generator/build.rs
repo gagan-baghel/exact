@@ -583,9 +583,12 @@ fn swift_traits(v: &Value) -> String {
 /// and states the accessibility source presents, compiled only into an app that uses one.
 fn access(table: &Value, rust: &mut String) -> String {
     let states = list(&table["states"]);
-    let bits = lines(states.iter().enumerate(), |(i, st)| {
-        format!("pub const {}: u32 = 1 << {i};", s(st).to_uppercase())
-    });
+    let mac_table = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_MAC_TABLE").is_some();
+    let selected =
+        states.iter().enumerate().filter(|(_, st)| mac_table || st["feature"] != "mac_table");
+    let bits =
+        lines(selected, |(i, st)| format!("pub const {}: u32 = 1 << {i};", s(st).to_uppercase()));
     w!(rust, "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n");
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {

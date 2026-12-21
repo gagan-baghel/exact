@@ -179,7 +179,6 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
     for (enabled, name) in [
         (rules, "WorkspaceRules"),
-        (s.workspace, "Workspace"),
         (s.workspace, "Documents"),
         (calls, "Calls"),
         (s.scroll, "Scroll"),

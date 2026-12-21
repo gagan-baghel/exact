@@ -33,6 +33,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, String>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) workspace_columns: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub route_heights: Vec<(u32, String)>,
@@ -133,6 +134,7 @@ selection_flags! {
         debug_info: false,
         appkit_host: true = true,
         mac_reader: false,
+        mac_table: false,
         selection_events: true,
         mac_replacements: false,
         markdown_runs: true,
@@ -557,6 +559,8 @@ pub(crate) fn select_with_modules(
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
+    s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
+    s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 
     s.worker_font_weights = worker_font_weights(plan);

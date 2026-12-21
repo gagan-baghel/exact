@@ -1,0 +1,60 @@
+type Entry = { id: string, meaning: string, reads: number, last: string, stamp: number }
+
+data WORDS: Entry[] = [
+  Entry(id="fern", meaning="a plant", reads=10, last="Yesterday", stamp=1732924800),
+  Entry(id="rook", meaning="a bird", reads=2, last="Today", stamp=1733011200),
+]
+
+component App:
+  state size = 650
+  state current = "fern"
+  state detail = "a plant"
+  state sortKey = ""
+  state descending = false
+  state sorts = 0
+  state selections = 0
+  derive counts = descending ? sortBy(WORDS, w => w.reads, "desc") : sortBy(WORDS, w => w.reads)
+  derive dates = descending ? sortBy(WORDS, w => w.stamp, "desc") : sortBy(WORDS, w => w.stamp)
+  derive shown = sortKey == "reads" ? counts : sortKey == "last" ? dates : WORDS
+  action select(key: string, meaning: string):
+    selections = selections + 1
+    current = key
+    detail = meaning
+  action sort(key: string):
+    descending = sortKey == key ? !descending : false
+    sortKey = key
+    sorts = sorts + 1
+  view:
+    row(width="100%", height="100%"):
+      column(testId="list", width=size, height="100%"):
+        input(type="range", min=300, max=800, bind=size, aria-label="List width", testId="list-width", width=1, height=1)
+        scroll(testId="words", aria-label="Words", width="100%", height=320):
+          table testId="vocabulary":
+            thead:
+              tr:
+                th scope="col" id="word-heading":
+                  text "Word"
+                th scope="col" id="meaning-heading":
+                  text "Meaning"
+                th scope="col" id="reads" aria-sort=(sortKey == "reads" ? (descending ? "descending" : "ascending") : "none"):
+                  button press=sort("reads") testId="sort-reads":
+                    text "Times Read"
+                th scope="col" id="last" aria-sort=(sortKey == "last" ? (descending ? "descending" : "ascending") : "none"):
+                  button press=sort("last") testId="sort-last":
+                    text "Last Read"
+            tbody:
+              for w in shown key=w.id:
+                tr:
+                  td:
+                    button press=select(w.id, w.meaning) aria-label=w.id aria-pressed=(w.id == current ? "true" : "false") testId=`word-${w.id}`:
+                      text w.id
+                  td:
+                    text w.meaning
+                  td:
+                    text `${w.reads}`
+                  td:
+                    text w.last
+      column(testId="detail", flex=1, padding=12, gap=6):
+        input(testId="word", bind=current, aria-label="Word")
+        textarea(testId="meaning", bind=detail, aria-label="Meaning", height=90)
+        text `${sorts}/${selections}` testId="counts"

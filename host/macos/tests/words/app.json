@@ -1,0 +1,18 @@
+{
+  "app": { "name": "Words", "id": "com.exact.words" },
+  "name": "Words",
+  "id": "com.exact.words",
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "workspace": {
+        "panes": ["list", "detail"],
+        "dividers": ["list-width"],
+        "documentField": "meaning",
+        "documentTitle": "word",
+        "rows": "vocabulary"
+      },
+      "window": { "width": 1120, "height": 360 }
+    }
+  }
+}
