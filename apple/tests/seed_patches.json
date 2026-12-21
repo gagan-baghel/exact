@@ -908,8 +908,8 @@
         "shrinks-to-outlet"
       ],
       "infrastructure": false,
-      "find": "    let whole = c.view.bounds\n    // The viewport pays only the platform's insets. An authored outlet may occupy\n",
-      "replace": "    let whole = c.view.bounds\n    if seeded(\"shrinks-to-outlet\") { return c.view.convert(content, to: self) }\n    // The viewport pays only the platform's insets. An authored outlet may occupy\n"
+      "find": "    let content = chromeRect(e)\n",
+      "replace": "    let content = chromeRect(e)\n    if seeded(\"shrinks-to-outlet\") { return c.view.convert(content, to: self) }\n"
     },
     {
       "file": "Chrome.swift",
