@@ -232,6 +232,20 @@ fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_butto
 }
 
 #[test]
+fn android_product_requires_closed_keyframe_choices() {
+    let open = feedback_plan(r#"text "Pulse" animation=`breathe 1s ${count}ms`"#);
+    let closed = feedback_plan(r#"text "Pulse" animation=(count == 0 ? "none" : "breathe 1s")"#);
+    for target in android_targets() {
+        let emit = |plan| emit_for(plan, false, false, false, Some(target), false, false);
+        assert!(emit(&open)
+            .is_err_and(|error| error.contains("animation") && error.contains("literal")));
+        let (links, _) = emit(&closed).unwrap();
+        assert!(!links.contains("AnimEntry"));
+        assert!(links.contains("EmptyAnim"));
+    }
+}
+
+#[test]
 fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
     for (fixture, refusal) in [
         (

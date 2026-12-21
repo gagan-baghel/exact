@@ -399,7 +399,10 @@ const REFRESH_REPAIR: &str =
 
 /// Android check and the APK linker must reject the same missing presenters.
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPresenterRefusal> {
-    use exact_core_plan::{binding_closed_values, presentation::transition_text, AdmissionSite};
+    use exact_core_plan::{
+        binding_closed_values, guarded_forms, presentation::transition_text, AdmissionSite,
+        BindingKey,
+    };
     use exact_kernel_style::StyleId;
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -408,6 +411,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
     enum Gap {
         Transition(Property),
         OpenTransition,
+        OpenAnimation,
         BorderPattern,
         Range,
         PullToRefresh,
@@ -440,6 +444,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
             if known.is_none() {
                 record(Gap::OpenTransition, site);
             }
+        } else if matches!(
+            b.style_id(),
+            Some(StyleId::Animation | StyleId::ExitAnimation)
+        ) {
+            // The product omits playback, but mounting a view still reads the selected value.
+            if super::literal_value(p, &b).is_none()
+                && guarded_forms::<{ super::STYLE_CHOICES }>(p, &b, super::parse_style).is_none()
+            {
+                record(Gap::OpenAnimation, site);
+            }
         } else if super::predicates::border_pattern(p, &b) {
             record(Gap::BorderPattern, site);
         }
@@ -458,6 +472,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
                 "Use a literal scale transition or omit `transition`.".into(),
+            ),
+            Gap::OpenAnimation => (
+                "host.android.animation".into(),
+                "Android cannot determine every value of this animation at build time.".into(),
+                "Use a complete literal animation string in each branch, including the delay, or omit the property.".into(),
             ),
             Gap::BorderPattern => (
                 "host.android.border-pattern".into(),

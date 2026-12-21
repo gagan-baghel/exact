@@ -79,6 +79,7 @@ pub(crate) fn compile_rust(
     run(
         command("build", "exact-android")
             .args(["--target", RUST_TARGET])
+            .args(["--features", "turn-diagnostics"])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))

@@ -68,8 +68,8 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on the web, iOS, macOS and Linux.
-- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. Use a literal animation string or choose between complete strings as above. The web, iOS, macOS, Android and Linux refuse a computed delay such as one calculated from a row's index.
+- Android checks entry and exit animations and press feedback (`:active` or `-exact-press-opacity`). It shows the resting styles and runs the press action without playing those effects.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
 ## Exit and layout animations
@@ -281,6 +281,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
+| `host.android.animation` | Android | The build cannot determine every value of `animation` or `-exact-exit-animation`. Choose a complete literal in each branch or omit the property. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `scale` or `background-color`. |

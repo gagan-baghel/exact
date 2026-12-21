@@ -39,6 +39,8 @@ adb shell am start -n com.example.myapp/exact.android.ExactActivity
 
 The first build compiles the Android host, which takes a few minutes. After an edit, build and install again: a rebuild reuses the host and takes seconds.
 
+If a tap leaves the screen unchanged in a development build, run `adb logcat -s Exact:W`. Each refused turn logs its number, verdict and the engine's reason when available.
+
 ## App settings
 
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.

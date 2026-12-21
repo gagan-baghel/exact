@@ -61,6 +61,56 @@ fn run_app(command: &str, source: &str) -> exact_op::Envelope {
     .0
 }
 
+fn binding_sites<'a>(issue: &exact_diag::Diagnostic, source: &'a str) -> Vec<(usize, &'a str)> {
+    issue
+        .range
+        .iter()
+        .chain(issue.related.iter().map(|r| &r.range))
+        .map(|r| (r.line, &source[r.start..r.end]))
+        .collect()
+}
+
+#[test]
+fn android_locates_unbounded_keyframe_values_before_building() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+component App:
+  state delay = 1200
+  state open = false
+  action show:
+    open = true
+  view:
+    main opacity=(1 - delay / 10000):
+      button "Show" press=show
+      if open:
+        view animation=`wiggle 5s ease-in-out ${delay}ms infinite`
+        view animation=(delay == 0 ? "none" : `wiggle 5s ${delay}ms`)
+        view -exact-exit-animation=`wiggle 5s ${delay}ms`
+        view animation=(delay == 0 ? "none" : "wiggle 5s")
+"#;
+    let fixed = source.replace("${delay}", "1200").replace('`', "\"");
+    for command in [
+        "exact check android",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        let issue = finding(&out, "host.android.animation").unwrap();
+        assert_eq!(
+            binding_sites(issue, source),
+            [
+                (13, "animation"),
+                (14, "animation"),
+                (15, "-exact-exit-animation")
+            ]
+        );
+        assert!(issue.expected.as_deref().unwrap().contains("literal"));
+        let ok = run_app(command, &fixed);
+        assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
+    }
+}
+
 #[test]
 fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
     let source = r#"component App:
@@ -124,14 +174,8 @@ component App:
         let out = run_app(command, source);
         assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
         let issue = finding(&out, "host.android.pull-to-refresh").unwrap();
-        let sites = issue
-            .range
-            .iter()
-            .chain(issue.related.iter().map(|r| &r.range))
-            .map(|r| (r.line, &source[r.start..r.end]))
-            .collect::<Vec<_>>();
         assert_eq!(
-            sites,
+            binding_sites(issue, source),
             [(12, "refresh"), (12, "refreshing"), (14, "refreshing")]
         );
         assert!(issue.expected.as_deref().unwrap().contains("button"));

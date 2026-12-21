@@ -44,6 +44,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(any(test, all(target_os = "android", feature = "turn-diagnostics")))]
+mod refusals;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -145,6 +147,8 @@ type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
+    #[cfg(any(test, all(target_os = "android", feature = "turn-diagnostics")))]
+    refusals: refusals::Refusals,
     pub(crate) engine: core_engine::CoreEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
@@ -413,6 +417,8 @@ impl Session {
                 && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
         });
         Self {
+            #[cfg(any(test, all(target_os = "android", feature = "turn-diagnostics")))]
+            refusals: Default::default(),
             engine,
             #[cfg(exact_native)]
             shown_identity,
@@ -548,7 +554,9 @@ impl Session {
         let _ = self
             .loader
             .pump(&mut self.engine, &mut self.transport, now_ms);
-        let _ = self.engine.forget_turns(self.engine.next_turn_index());
+        #[cfg(any(test, all(target_os = "android", feature = "turn-diagnostics")))]
+        self.refusals.report(&self.engine);
+        self.engine.forget_turns(self.engine.next_turn_index());
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.

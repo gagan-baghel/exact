@@ -492,6 +492,9 @@ cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
 fi
+if [ "$profile" = host-dev ]; then
+    cargo_feature_flags="$cargo_feature_flags --features turn-diagnostics"
+fi
 if [ "$has_native_views$has_local_calls" != "00" ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
 fi
