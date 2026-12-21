@@ -28,6 +28,20 @@ impl ScrollUpdates {
     }
 }
 
+fn named(role: Role, name: &str) -> Node {
+    let mut node = Node::new(role);
+    if role == Role::Label {
+        node.set_value(name);
+    } else {
+        node.set_label(name);
+        node.add_action(Request::Focus);
+    }
+    if role == Role::Button {
+        node.add_action(Request::Click);
+    }
+    node
+}
+
 const ROOT: NodeId = NodeId(1);
 #[derive(Clone)]
 struct Notify(Sender<Option<ActionRequest>>, Waker);
@@ -145,19 +159,11 @@ impl Bridge {
         {
             return;
         }
-        let Self {
-            adapter,
-            seen,
-            fields,
-            next,
-            name,
-            ..
-        } = self;
         let mut active = false;
-        adapter.update_if_active(|| {
+        self.adapter.update_if_active(|| {
             active = true;
             let mut root = Node::new(Role::Window);
-            root.set_label(name.clone());
+            root.set_label(self.name.clone());
             let (w, h) = model.viewport;
             root.set_bounds(accesskit::Rect::new(0., 0., w.into(), h.into()));
             let mut nodes = Vec::new();
@@ -165,9 +171,9 @@ impl Bridge {
             let mut editors = HashMap::new();
             let mut focus = ROOT;
             let mut add = |hit: Hit, mut node: Node, r: Rect| {
-                let id = *seen.entry(hit).or_insert_with(|| {
-                    let id = NodeId(*next);
-                    *next += 1;
+                let id = *self.seen.entry(hit).or_insert_with(|| {
+                    let id = NodeId(self.next);
+                    self.next += 1;
                     id
                 });
                 node.set_bounds(accesskit::Rect::new(
@@ -183,12 +189,13 @@ impl Bridge {
                     let editor = model.editor.as_ref().filter(|e| e.target == target);
                     let value = node.value().unwrap_or_default();
                     let session = editor.map(|e| e.session);
-                    let field = fields
+                    let field = self
+                        .fields
                         .remove(&target)
                         .filter(|f| f.session == session && f.value == value)
                         .unwrap_or_else(|| {
-                            let run = NodeId(*next);
-                            *next += 1;
+                            let run = NodeId(self.next);
+                            self.next += 1;
                             Field {
                                 run,
                                 value: value.to_owned(),
@@ -215,10 +222,7 @@ impl Bridge {
                     let h = data.height;
                     let top = model.top(c.target);
                     for i in data.visible(top, p.rect.h) {
-                        let mut node = Node::new(Role::Button);
-                        node.set_label(data.rows[i].name().to_owned());
-                        node.add_action(Request::Focus);
-                        node.add_action(Request::Click);
+                        let mut node = named(Role::Button, data.rows[i].name());
                         node.set_position_in_set(i + 1);
                         node.set_size_of_set(data.rows.len());
                         let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);
@@ -226,30 +230,24 @@ impl Bridge {
                     }
                     continue;
                 }
+                let name = if c.name.is_empty() { &c.title } else { &c.name };
                 let mut node = match c.kind {
                     Kind::Field => {
-                        let mut field = Node::new(Role::TextInput);
+                        let mut field = named(Role::TextInput, name);
                         field.set_value(model.field_value(c));
-                        field.add_action(Request::Focus);
                         field
                     }
-                    Kind::Button | Kind::Pressable => {
-                        let mut button = Node::new(Role::Button);
-                        button.add_action(Request::Focus);
-                        button.add_action(Request::Click);
-                        button
-                    }
-                    Kind::Text => Node::new(Role::Label),
+                    Kind::Button | Kind::Pressable => named(Role::Button, name),
+                    Kind::Text => named(Role::Label, name),
                     _ => continue,
                 };
                 if !c.enabled {
                     node.set_disabled();
                 }
-                node.set_label(if c.name.is_empty() { &c.title } else { &c.name }.as_str());
                 add(Hit::Control(c.target), node, p.clip);
             }
-            *seen = current;
-            *fields = editors;
+            self.seen = current;
+            self.fields = editors;
             nodes.insert(0, (ROOT, root));
             TreeUpdate {
                 nodes,
@@ -259,8 +257,8 @@ impl Bridge {
             }
         });
         if !active {
-            seen.clear();
-            fields.clear();
+            self.seen.clear();
+            self.fields.clear();
         }
     }
 }

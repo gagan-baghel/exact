@@ -129,6 +129,7 @@ export function __exactLocalPump():boolean {
 pub fn bundle_local_esm(
     req: &crate::BuildRequest<'_>,
     modules: &[&str],
+    maps: Option<&mut Vec<crate::SourceMap>>,
 ) -> Result<String, BuildError> {
     let tools = crate::Tools::resolve()?;
     let mut snapshot = crate::snapshot::copy(req)?;
@@ -136,7 +137,15 @@ pub fn bundle_local_esm(
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {
-        fs::write(linked.path().join(format!("m{i}.mjs")), js)?;
+        let path = linked.path().join(format!("m{i}.mjs"));
+        if let Some(inputs) = &maps {
+            let map = inputs
+                .get(i)
+                .ok_or_else(|| bundle_error("missing browser input map"))?;
+            crate::maps::stage(&path, js, map)?;
+        } else {
+            fs::write(path, js)?;
+        }
     }
     fs::write(
         stage.join(BRIDGE),
@@ -147,7 +156,15 @@ export function invoke(op:string,args:unknown) {
 }
 "##,
     )?;
-    let out = std::process::Command::new(tools.bundler())
+    let mut command = std::process::Command::new(tools.bundler());
+    if maps.is_some() {
+        command.args([
+            "--sourcemap=external",
+            "--sources-content=false",
+            "--outfile=app.mjs",
+        ]);
+    }
+    let out = command
         .current_dir(linked.path())
         .args([
             "./m0.mjs",
@@ -164,7 +181,12 @@ export function invoke(op:string,args:unknown) {
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let bundle = String::from_utf8(out.stdout).map_err(|e| bundle_error(e.to_string()))?;
+    let bundle = if let Some(inputs) = maps {
+        crate::maps::compose(&linked.path().join("app.mjs.map"), inputs, false)?;
+        fs::read_to_string(linked.path().join("app.mjs"))?
+    } else {
+        String::from_utf8(out.stdout).map_err(|e| bundle_error(e.to_string()))?
+    };
     Ok(format!(
         "export function bind(__exactNativeCall){{\n{bundle}\nreturn __exactApp;\n}}\n"
     ))

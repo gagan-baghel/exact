@@ -14,6 +14,8 @@ use std::{
 pub struct Recording<'a> {
     pub toolchain: &'a str,
     pub previous: Option<&'a Path>,
+    /// include private typescript maps in the build result only, outside the publication.
+    pub app_source_maps: bool,
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]

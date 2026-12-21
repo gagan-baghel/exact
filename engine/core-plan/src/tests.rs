@@ -58,7 +58,7 @@ pub(crate) const DYNAMIC: Links = Links {
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
         block: Some(unsupported_blocks::<true>),
-        display_scope: Some(display_in_scope::<true>),
+        display_scope: Some(style_in_scope::<true, true>),
         grid: Some(grid::LINK),
         offsets: Some(&OFFSET_BASES),
         math: Some(dynamic_style::math::attach),

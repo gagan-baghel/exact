@@ -93,17 +93,12 @@ import UIKit
       return false
     }
     private func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
-      guard covered?.contains(id) != true, accessExposed(id, in: scene),
-        !nativeDialogOwnsAccessibility(id)
-      else { return false }
-      var parent = scene.parent(id)
-      while parent >= 0 {
-        let ancestor = UInt32(parent)
-        guard covered?.contains(ancestor) != true, accessExposed(ancestor, in: scene),
-          !nativeDialogOwnsAccessibility(ancestor),
-          !scene.role(ancestor).hidesChildren
+      var at = Int64(id)
+      while let node = UInt32(exactly: at) {
+        guard covered?.contains(node) != true, accessExposed(node, in: scene),
+          !nativeDialogOwnsAccessibility(node), node == id || !scene.role(node).hidesChildren
         else { return false }
-        parent = scene.parent(ancestor)
+        at = scene.parent(node)
       }
       return true
     }
@@ -155,23 +150,16 @@ import UIKit
       if n.flags & SceneFlag.disabled != 0 {
         traits.insert(.notEnabled)
       }
-      var cachedName: String?
-      func resolvedName() -> String {
-        if let cachedName { return cachedName }
-        let value = snapshot.name(id)
-        cachedName = value
-        return value
-      }
+      lazy var name = snapshot.name(id)
       if let bar = view as? UIProgressView {
         bar.setProgress(accessValue(id), animated: false)
       } else if let spinner = view as? UIActivityIndicatorView {
         // UIKit's own name, "In progress", where the author gave none; no trait.
         traits = []
-        let name = resolvedName()
         spinner.accessibilityLabel = name.isEmpty ? nil : name
         if !spinner.isAnimating { spinner.startAnimating() }
       } else if role == .separator {
-        view.isAccessibilityElement = state & SceneState.valued != 0 || !resolvedName().isEmpty
+        view.isAccessibilityElement = state & SceneState.valued != 0 || !name.isEmpty
         view.accessibilityValue = rangeValue(id, role, state)
       } else if previous & SceneState.valued != 0 {
         view.accessibilityValue = nil
@@ -184,13 +172,13 @@ import UIKit
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
-        if (role == .status || role == .alert) && resolvedName().isEmpty {
+        if (role == .status || role == .alert) && name.isEmpty {
           view.accessibilityLabel = snapshot.text(id)
         }
       #endif
       if let access = role.access, !access.element {
         let silent = access.container == .none && access.traits.isEmpty && !access.modal
-        let active = !silent && !(access.named && resolvedName().isEmpty)
+        let active = !silent && !(access.named && name.isEmpty)
         view.isAccessibilityElement = false
         view.accessibilityContainerType = active ? access.container : .none
         view.accessibilityViewIsModal = active && access.modal
@@ -199,12 +187,10 @@ import UIKit
         } else {
           containerAccess.insert(ObjectIdentifier(view))
         }
-      } else {
-        if containerAccess.contains(ObjectIdentifier(view)) {
-          view.accessibilityContainerType = .none
-          view.accessibilityViewIsModal = false
-          clearContainerElements(view)
-        }
+      } else if containerAccess.contains(ObjectIdentifier(view)) {
+        view.accessibilityContainerType = .none
+        view.accessibilityViewIsModal = false
+        clearContainerElements(view)
       }
       #if !ACCESSIBILITY_HIDDEN
         view.accessibilityElementsHidden =
@@ -355,11 +341,8 @@ import UIKit
       openModal = open
       let argument = open.flatMap { id in
         accessibleTree(nil).first { object in
-          if let view = object as? UIView { return view === views[id] }
-          if let element = object as? UIAccessibilityElement {
-            return element === accessObjects[id]?.1
-          }
-          return false
+          guard let element = object as? NSObject else { return false }
+          return element === views[id] || element === accessObjects[id]?.1
         }
       }
       UIAccessibility.post(notification: .screenChanged, argument: argument)

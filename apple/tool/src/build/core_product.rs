@@ -449,39 +449,10 @@ impl Selected {
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
-                if let Some(map) = map.filter(|_| !gaps.is_empty()) {
-                    let mut findings = Vec::new();
-                    for (node, id) in crate::admit::paint_sites(plan, &gaps) {
-                        let binding = plan.binding(id);
-                        let Some((file, span)) =
-                            map.binding_source(node.0 as usize, binding.kind, binding.id)
-                        else {
-                            continue;
-                        };
-                        let Some((_, text)) =
-                            map.compiled_sources().find(|(path, _)| *path == file)
-                        else {
-                            continue;
-                        };
-                        let Some((start, end)) = contract::edits::span_byte_range(text, span)
-                        else {
-                            continue;
-                        };
-                        let mut finding =
-                            crate::failure::check_failed(&reason, &["exact", "check", "ios"])
-                                .range(exact_diag::Range::in_text(
-                                    file.to_string_lossy(),
-                                    text,
-                                    start,
-                                    end,
-                                ));
-                        finding.actual = Some("style-binding.computed".into());
-                        finding.expected = Some(exact_core_link::UIKIT_PAINT_REPAIR.into());
-                        findings.push(finding);
-                    }
-                    if !findings.is_empty() {
-                        return Failure::Admission(findings);
-                    }
+                if let Some(failure) =
+                    map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps, &reason))
+                {
+                    return failure;
                 }
                 Failure::finding(
                     format!("the incremental core does not admit this plan whole: {reason}"),
@@ -951,7 +922,7 @@ impl CoreArchivePlan {
         tier2: bool,
         scene_admission: Option<bool>,
         development: bool,
-        gaps: &mut Vec<exact_plan::BindingsId>,
+        gaps: &mut Vec<exact_core_plan::AdmissionSite>,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
         let (links, mask) = exact_core_link::emit_apple_with_sites(

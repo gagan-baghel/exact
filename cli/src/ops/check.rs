@@ -525,6 +525,9 @@ pub(super) fn check_source(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
                     (true, _, _) => None,
+                    (_, "ios", "style-binding.computed") => {
+                        exact_core_link::uikit_filter_repair(&plan, missing[k], sites.get(k)?)
+                    }
                     (_, "android", "command.openURL.reply") => {
                         android_url.as_ref().map(|(_, message)| message.clone())
                     }

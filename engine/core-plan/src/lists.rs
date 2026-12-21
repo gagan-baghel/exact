@@ -652,8 +652,10 @@ fn local_values<const COMPONENTS: bool>(
         }
         Opcode::LoadSlot => {
             let slot = SlotsId(i.args[0] as u32);
-            scoped &= crate::code::guard_slot::<COMPONENTS>(p, p.node(site).arm, slot).is_some()
-                && (!direct || !crate::code::external_slot(p, slot));
+            scoped &=
+                crate::display_scope::guard_slot::<COMPONENTS>(p, p.node(site).arm, slot, false)
+                    .is_some()
+                    && (!direct || !crate::code::external_slot(p, slot));
         }
         _ => {}
     });

@@ -10,13 +10,32 @@ pub fn native_product(
     env: &PublicEnv,
     actor: bool,
 ) -> Result<Product, BuildError> {
+    product(req, env, actor, None)
+}
+
+/// retain the private map for the exact output of this invocation.
+pub fn native_product_with_map(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+) -> Result<(Product, String), BuildError> {
+    let mut map = String::new();
+    let product = product(req, env, false, Some(&mut map))?;
+    Ok((product, map))
+}
+
+fn product(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    actor: bool,
+    map: Option<&mut String>,
+) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
     let snapshot = match &mut roots {
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
-    let build = || {
+    let build = |map: Option<&mut String>| {
         let b = build_staged(
             &tools,
             req,
@@ -36,11 +55,22 @@ pub fn native_product(
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
         let bytes = compile_to_ibc(&b)?;
-        Ok((b.bundle_mjs.to_string(), b.manifest_json, bytes))
+        let manifest = if let Some(map) = map {
+            let stage = snapshot.path();
+            let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;
+            let original = fs::read_to_string(stage.join(MAP))?;
+            *map = admit::private_map(&raw, &b.bundle_mjs, &original)?;
+            symbol_manifest(&b.manifest, &bytes, map)?
+        } else {
+            b.manifest_json
+        };
+        Ok((b.bundle_mjs.to_string(), manifest, bytes))
     };
-    if req.mode == BuildMode::Release {
-        return build();
+    // the development cache holds only the ordinary three-file product.
+    if req.mode == BuildMode::Release || map.is_some() {
+        return build(map);
     }
+    let build = || build(None);
     let Some(cache) = Cache::local() else {
         return build();
     };
@@ -52,6 +82,28 @@ pub fn native_product(
         serde_json::to_vec(&product).map_err(|e| bundle_error(e.to_string()))
     })?;
     serde_json::from_slice(&data).or_else(|_| build())
+}
+
+fn symbol_manifest(
+    bundle: &BundleManifest,
+    bytecode: &[u8],
+    map: &str,
+) -> Result<String, BuildError> {
+    #[derive(Serialize)]
+    struct Symbols<'a> {
+        #[serde(flatten)]
+        bundle: &'a BundleManifest,
+        bytecode_sha256: String,
+        source_map_sha256: String,
+    }
+    let symbols = Symbols {
+        bundle,
+        bytecode_sha256: sha256_hex(bytecode),
+        source_map_sha256: sha256_hex(map.as_bytes()),
+    };
+    serde_json::to_string_pretty(&symbols)
+        .map(|json| format!("{json}\n"))
+        .map_err(|e| bundle_error(e.to_string()))
 }
 
 fn key(

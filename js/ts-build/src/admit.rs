@@ -470,6 +470,58 @@ fn read_export(bundle: &str) -> Result<Option<ExportClause>, BuildError> {
     Ok(export.map(describe_export))
 }
 
+// the bundle has already passed origin checks. retain only locations that
+// survived admission unchanged, before the reformatted export clause.
+pub(super) fn private_map(
+    raw: &str,
+    bundle: &BundleSource,
+    map: &str,
+) -> Result<String, BuildError> {
+    let body = &bundle[..bundle.export().map_or(bundle.len(), |e| e.range.start)];
+    let original = if raw.starts_with(body) {
+        body
+    } else {
+        &raw[..read_export(raw)?.map_or(raw.len(), |e| e.range.start)]
+    };
+    if original.lines().count() != body.lines().count() {
+        return Err(crate::bundle_error(
+            "cannot map lines moved during admission; omit --map or --map-detail to build without symbols",
+        ));
+    }
+    let mut map: crate::SourceMap = serde_json::from_str(map).map_err(|_| malformed_map())?;
+    let mut mappings = String::with_capacity(map.mappings.len());
+    let mut input = [0; 5];
+    let mut emitted = [0; 5];
+    for (line, ((before, after), segments)) in original
+        .lines()
+        .zip(body.lines())
+        .zip(map.mappings.split(';'))
+        .enumerate()
+    {
+        if line > 0 {
+            mappings.push(';');
+        }
+        // only generated columns reset per line. rebase other deltas after a skipped line.
+        input[0] = 0;
+        emitted[0] = 0;
+        for (i, segment) in segments.split(',').filter(|s| !s.is_empty()).enumerate() {
+            let fields = decode_segment(segment, &mut input).ok_or_else(malformed_map)?;
+            if before != after {
+                continue;
+            }
+            if i > 0 {
+                mappings.push(',');
+            }
+            for field in 0..fields {
+                crate::maps::push_delta(&mut mappings, input[field] - emitted[field]);
+                emitted[field] = input[field];
+            }
+        }
+    }
+    map.mappings = mappings;
+    serde_json::to_string(&map).map_err(|_| malformed_map())
+}
+
 fn format_clause(original: &str) -> String {
     let mut clause = String::with_capacity(original.len());
     for (idx, word) in original.split_whitespace().enumerate() {

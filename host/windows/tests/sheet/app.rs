@@ -6,6 +6,8 @@ use std::{sync::mpsc, time::Duration};
 mod history;
 #[path = "../document/retry.rs"]
 mod retry;
+#[path = "sort.rs"]
+mod sort;
 
 fn open(text: &str) -> Display<Table> {
     open_with_wake(text).0

@@ -695,10 +695,20 @@ mod domain {
             let mut values = Vec::new();
             branch::<SELECT>(p, b, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
             let repeated_policy = b.kind == exact_plan::BindingKind::Style
-                && (b.id == crate::vocab::StyleId::SafeArea as u16 && steps.len() > 1
-                    || b.id == crate::vocab::StyleId::Transition as u16);
-            let single = allow_identical_arms || crate::paint::rotates(b) || super::press_cue(b);
-            if values.len() < 2 && !single && !repeated_policy {
+                && (b.id == StyleId::SafeArea as u16 && steps.len() > 1
+                    || b.id == StyleId::Transition as u16);
+            let single = allow_identical_arms
+                || crate::paint::rotates(b)
+                || b.is_style(StyleId::PressHaptic);
+            // Identical blur alternatives still need the text reader when the
+            // guard calls a function. Keep the ordinary choice rule otherwise.
+            let filter_call = || {
+                SELECT & crate::GUARD_CALLS != 0
+                    && b.is_style(StyleId::Filter)
+                    && branch::<0>(p, b, &steps, ret, &mut Vec::new(), &mut BTreeSet::new(), 0)
+                        .is_none()
+            };
+            if values.len() < 2 && !single && !repeated_policy && !filter_call() {
                 return None;
             }
             return values.into_iter().try_for_each(add);
@@ -807,23 +817,7 @@ mod domain {
 pub use domain::{display_toggles, literal_numbers, optional_displays};
 pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
 
-/// A slot can belong to an enclosing instance. Late slots and the route
-/// hold do not supply an ordinary state value when a guard first runs.
-pub(crate) fn guard_slot<const COMPONENTS: bool>(
-    p: &exact_plan::Plan,
-    arm: Option<exact_plan::ArmsId>,
-    id: exact_plan::SlotsId,
-) -> Option<exact_plan::TypesId> {
-    let slot = p.slot(id);
-    (!slot.late
-        && p.route_hold_slot() != Some(id)
-        && slot
-            .owner
-            .is_none_or(|owner| crate::grid_guard_in_scope::<COMPONENTS>(p, arm, owner)))
-    .then_some(slot.ty)
-}
-
-pub(crate) use scalar::boolean_choice;
+pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]
 pub(crate) use scalar::{frame_kind, scalar_choice};
 
@@ -1144,10 +1138,6 @@ pub fn has_press_action(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) ->
         || node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::Href))
 }
 
-fn press_cue(binding: &exact_plan::BindingsRow) -> bool {
-    binding.is_style(crate::vocab::StyleId::PressHaptic)
-}
-
 /// A host needs a press cue if any reachable value can request feedback.
 pub fn active_press_cue(plan: &Plan, binding: &BindingsRow) -> bool {
     selected_press_cue::<{ crate::GUARD_CALLS }>(plan, binding, u32::MAX)
@@ -1155,7 +1145,7 @@ pub fn active_press_cue(plan: &Plan, binding: &BindingsRow) -> bool {
 
 pub(crate) fn selected_press_cue<const SELECT: u32>(p: &Plan, b: &BindingsRow, mask: u32) -> bool {
     let silent = |v: exact_plan::Value| (v.as_str() == Some("none")).then_some(());
-    press_cue(b)
+    b.is_style(crate::vocab::StyleId::PressHaptic)
         && match SELECT & mask & crate::GUARD_CALLS {
             0 => domain::values::<0>(p, b, None, true, true, silent),
             _ => domain::values::<SELECT>(p, b, None, true, true, silent),

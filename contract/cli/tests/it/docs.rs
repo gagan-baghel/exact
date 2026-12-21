@@ -30,12 +30,13 @@ impl Block {
     }
 }
 
-const TESTING_GUIDE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../docs/site/pages/testing.md"
-);
+fn site_page(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/site/pages")
+        .join(file)
+}
 
-/// The Contract reference, its recipes and the testing guide.
+/// Guides with examples checked by the Contract test suite.
 pub(crate) fn documents() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference");
     let mut docs: Vec<PathBuf> = ["docs", "docs/recipes"]
@@ -44,7 +45,8 @@ pub(crate) fn documents() -> Vec<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
         .collect();
-    docs.push(TESTING_GUIDE.into());
+    docs.push(site_page("testing.md"));
+    docs.push(site_page("platforms/ios.md"));
     docs.sort();
     docs
 }
@@ -141,7 +143,7 @@ pub(crate) fn blocks() -> Vec<Block> {
 
 #[test]
 fn testing_guide_covers_hostless_steps_and_each_example_parses() {
-    let guide = std::fs::read_to_string(TESTING_GUIDE).unwrap();
+    let guide = std::fs::read_to_string(site_page("testing.md")).unwrap();
     let section = guide.split_once("## Steps\n").unwrap().1;
     let examples: Vec<_> = section
         .lines()
@@ -228,29 +230,89 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     assert_eq!(guests.take_host_commands(), [HostCommand::Blur]);
 }
 
+fn compile_module_example(doc: &str, package: &str, files: &[&str]) -> exact_plan::Plan {
+    let app = super::diagnostics::App::new(package);
+    let manifest = serde_json::json!({
+        "app": {"name": package, "id": format!("org.example.{package}")},
+        "packages": [format!("local/{package}")],
+    });
+    app.write("app.json", &manifest.to_string());
+    let examples = blocks();
+    for &file in files {
+        let block = examples
+            .iter()
+            .find(|b| b.doc.ends_with(doc) && b.info == file)
+            .unwrap_or_else(|| panic!("missing {file} in {doc}"));
+        app.write(file.split_once(' ').unwrap().1, &block.body);
+    }
+    contract::compile_path(&app.0.join("app.contract")).unwrap()
+}
+
+#[test]
+fn apple_export_guide_allows_retry_until_the_copy_succeeds() {
+    use crate::exact_runner::{DataError, DataSource, Event, Kernel, Runner};
+    use exact_kernel_style::PropId;
+    use exact_plan::Value;
+
+    struct Deck(Option<bool>);
+    impl DataSource for Deck {
+        fn query(&mut self, _: &str, args: &[Value]) -> Result<Value, DataError> {
+            assert_eq!(args, [Value::record(vec![Value::str("Vocabulary.zip")])]);
+            self.0
+                .map(Value::Bool)
+                .ok_or_else(|| DataError::Unavailable("write".into()))
+        }
+    }
+
+    let plan = compile_module_example(
+        "platforms/ios.md",
+        "deck",
+        &[
+            "contract modules/deck/module.contract",
+            "contract app.contract",
+        ],
+    );
+    let mut runner = Runner::boot(
+        plan,
+        Deck(None),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let button = runner.kernel().find_by_test_id("export")[0];
+    for (result, message, disabled) in [
+        (Some(false), "Cancelled. Try again.", false),
+        (None, "Export failed. Try again.", false),
+        (Some(true), "Saved", true),
+    ] {
+        runner.data().0 = result;
+        runner.dispatch(button, Event::Press).unwrap();
+        let nodes = runner.kernel().tree().preorder_nodes();
+        let texts: Vec<_> = nodes
+            .iter()
+            .filter_map(|n| n.props.str(PropId::Text))
+            .collect();
+        assert_eq!(texts, ["Export", message]);
+        let node = runner.kernel().node(button).unwrap();
+        assert_eq!(node.props.bool(PropId::Disabled), Some(disabled));
+    }
+}
+
 #[test]
 fn native_editor_recipe_tracks_equal_edits_and_rejects_late_ones() {
     use crate::exact_runner::{Kernel, Runner};
     use exact_plan::Value;
 
-    let app = super::diagnostics::App::new("native-editor");
-    app.write(
-        "app.json",
-        r#"{"app":{"name":"Search","id":"org.example.search"},"packages":["local/search"]}"#,
+    let plan = compile_module_example(
+        "recipes/native-views.md",
+        "search",
+        &[
+            "contract modules/search/module.contract",
+            "swift modules/search/ios/Search.swift",
+            "contract app.contract",
+        ],
     );
-    let examples = blocks();
-    for file in [
-        "contract modules/search/module.contract",
-        "swift modules/search/ios/Search.swift",
-        "contract app.contract",
-    ] {
-        let block = examples
-            .iter()
-            .find(|b| b.doc.ends_with("recipes/native-views.md") && b.info == file)
-            .unwrap_or_else(|| panic!("missing {file} in native-views.md"));
-        app.write(file.split_once(' ').unwrap().1, &block.body);
-    }
-    let plan = contract::compile_path(&app.0.join("app.contract")).unwrap();
     let mut runner =
         Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
     let edit = |epoch, serial, text: &str| {

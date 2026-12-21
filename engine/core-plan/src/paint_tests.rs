@@ -21,6 +21,302 @@ fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession
 }
 
 #[test]
+fn foreground_blur_checks_both_choices_with_the_selected_guard_reader() {
+    let source = r#"component App:
+  state query = " "
+  view:
+    text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
+"#;
+    let guarded = plan(source);
+    let plain = plan(&source.replace("query.trim().isEmpty()", r#"query == " ""#));
+    assert_eq!(guard_calls(&plain), 0);
+    assert_eq!(guard_calls(&guarded), GUARD_CALLS);
+    let preview = plan(&source.replace("query.trim().isEmpty()", r#"query.includes("x")"#));
+    assert_eq!(guard_calls(&preview), 0);
+    let decorated = plan(&source.replace(" filter=", r##" background-color="#ff0000" filter="##));
+    let gap: Counts = [("style-binding.computed".into(), 1)].into();
+    let invalid =
+        ["blur(65px)", "brightness(2)"].map(|bad| plan(&source.replace("blur(2px)", bad)));
+    let regional = plan(
+        &source
+            .replace("    text", "    column:\n      if true:\n        text")
+            .replace("blur(2px)", "blur(65px)"),
+    );
+    for controls in [0, CONTROLS] {
+        let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+        links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+        links.property_mask |= controls;
+        assert!(links.admit(&guarded).unwrap().missing.is_empty());
+        assert!(links.admit(&preview).unwrap().missing.is_empty());
+        let projection = links.admit(&decorated).unwrap().missing;
+        assert_eq!(projection.get("value.style.filter"), Some(&1));
+        for p in [&guarded, &plain] {
+            let missing = links
+                .admit_linked::<true, { !MOUNTED_STYLE }>(p)
+                .unwrap()
+                .missing;
+            assert_eq!(missing, gap);
+        }
+        let without = |p| {
+            links
+                .admit_linked::<true, { !GUARD_CALLS }>(p)
+                .unwrap()
+                .missing
+        };
+        for p in &invalid {
+            assert_eq!(links.admit(p).unwrap().missing, gap);
+            assert_eq!(without(p), gap);
+        }
+        assert_eq!(links.admit(&regional).unwrap().missing, gap);
+        assert_eq!(without(&regional), gap);
+        let other = links.admit_appkit(&regional).unwrap().missing;
+        assert_eq!(other.get("regions.style-binding.computed"), Some(&1));
+        assert_eq!(without(&guarded), gap);
+        assert!(without(&plain).is_empty());
+        links.property_mask &= !GUARD_CALLS;
+        assert_eq!(links.admit(&guarded).unwrap().missing, gap);
+        assert!(links.admit(&plain).unwrap().missing.is_empty());
+    }
+}
+
+#[test]
+fn generated_product_rechecks_an_arm_owned_view_let() {
+    let plan = plan(
+        r#"component App:
+  state show = true
+  state query = " "
+  view:
+    column:
+      if show:
+        let cleaned = query.trim()
+        text "Lake" filter=(cleaned.isEmpty() ? "none" : "blur(2px)")
+"#,
+    );
+    let generated = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(generated.contains("style_in_scope::<false, false>"));
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    links.styles = Some(
+        &const {
+            StyleUnit {
+                display_scope: Some(style_in_scope::<false, false>),
+                ..*DYNAMIC.styles.unwrap()
+            }
+        },
+    );
+    assert!(links.admit(&plan).unwrap().missing.is_empty());
+}
+
+#[test]
+fn open_opacity_does_not_let_a_product_read_an_open_filter() {
+    let source = r#"component App:
+  state query = "Lake"
+  state x = 1
+  view:
+    column:
+      text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
+      text (query.trim()) opacity=(x / 2)
+"#;
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    let open = plan(&source.replace(
+        r#"query.trim().isEmpty() ? "none" : "blur(2px)""#,
+        "query.trim()",
+    ));
+    assert!(links.admit(&open).unwrap().missing.is_empty());
+    links.product = Some(&Product {
+        flex: true,
+        grid: false,
+        buttons: false,
+        bound_edges: &[],
+    });
+    let valid = links.admit(&plan(source)).unwrap().missing;
+    assert!(valid.is_empty(), "{valid:?}");
+    let missing = links.admit(&open).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn foreground_blur_checks_inputs_where_the_condition_runs() {
+    let choice = r#"(query.trim().isEmpty() ? "none" : "blur(4px)")"#;
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    let check = |p: &Plan, valid| {
+        let decoded = Plan::decode(&p.encode()).unwrap();
+        let gaps = links.admit(&decoded).unwrap().missing;
+        if valid {
+            assert!(gaps.is_empty(), "{gaps:?}");
+            boot_selected(
+                &decoded,
+                1,
+                Constraints::new(320 * 64, 640 * 64),
+                "/",
+                0.,
+                links,
+            )
+            .unwrap();
+        } else {
+            assert_eq!(gaps, [("style-binding.computed".into(), 1)].into());
+        }
+    };
+    for (derive, value) in [
+        (String::new(), choice),
+        (format!("derive effect = {choice}"), "effect"),
+    ] {
+        let p = plan(&format!(
+            r#"component App:
+  state flag = true
+  state query = " "
+  {derive}
+  view:
+    column:
+      text "Lake" filter={value}
+      if flag:
+        text "Peak"
+"#
+        ));
+        check(&p, true);
+        let mut scoped = p.clone();
+        scoped.slots[1].owner = p.regions[0].arms.iter().next();
+        check(&scoped, false);
+        let mut wrong = p.clone();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(StyleId::Filter))
+            .unwrap();
+        let expr = code::value_expr(&p, &b).unwrap();
+        assert_eq!(p.code(expr)[..2], [Opcode::LoadSlot as u8, 1]);
+        wrong.code.to_mut()[expr.offset as usize + 1] = 0;
+        check(&wrong, false);
+        let mut late = p;
+        late.slots[1].late = true;
+        check(&late, derive.is_empty());
+    }
+}
+
+#[test]
+fn a_hidden_row_needs_its_list_in_scope_before_blur_can_read_an_item() {
+    let mut p = contract::compile_at_tier(
+        r#"component App:
+  state shown = false
+  state raw: string[] = ["Lake"]
+  derive labels = raw
+  view:
+    column:
+      Panel()
+      Panel()
+      if shown:
+        for name in labels key=name:
+          text name filter=(name.trim().isEmpty() ? "none" : "blur(2px)")
+component Panel:
+  state active = true
+  view:
+    text "Panel"
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    links.property_mask |= COMPONENTS;
+    assert!(links.admit(&p).unwrap().missing.is_empty());
+    assert_eq!(p.derives.len(), 1);
+    p.derives[0].owner = Some(p.component_defs[0].arm);
+    p.derives[0].unsettled = true;
+    let decoded = Plan::decode(&p.encode()).unwrap();
+    let missing = links.admit(&decoded).unwrap().missing;
+    assert_eq!(
+        missing.get("style-binding.computed"),
+        Some(&1),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn foreground_blur_keeps_an_outer_item_scope_through_a_nested_if() {
+    let p = contract::compile(
+        r#"component App:
+  state shown = true
+  state raw: string[] = ["Lake"]
+  view:
+    column:
+      for name in raw key=name:
+        let cleaned = name.trim()
+        if shown:
+          text name filter=(cleaned.isEmpty() ? "none" : "blur(2px)")
+"#,
+    )
+    .unwrap();
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    let missing = links.admit(&p).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn foreground_blur_checks_each_callers_text_argument() {
+    let mut links = DYNAMIC.in_column(StyleColumn::Ios);
+    links.property_mask |= COMPONENTS;
+    links.native = Some(&native_tables::NativeTables::UIKIT_TEST);
+    let check = |p: &Plan| {
+        let decoded = Plan::decode(&p.encode()).unwrap();
+        links.admit(&decoded).unwrap().missing
+    };
+    let gap: Counts = [("style-binding.computed".into(), 1)].into();
+    let check_callers = |[first, second]: [&str; 2], local: &str, filter: &str| {
+        let p = contract::compile_at_tier(
+            &format!(
+                r#"component App:
+  state term = "Lake"
+  state active = false
+  view:
+    column:
+      Panel(seed={first})
+      if active:
+        Panel(seed={second})
+component Panel(seed: string):
+  {local}
+  view:
+    text "Lake" filter={filter}
+"#
+            ),
+            contract::ComponentTier::Frames,
+        )
+        .unwrap();
+        assert_eq!(p.component_uses.len(), 2);
+        assert_eq!(check(&p), Counts::new(), "{local}");
+        for caller in &p.component_uses {
+            let mut wrong = p.clone();
+            wrong.args[caller.args.start as usize].expr = p.slots[1].init;
+            assert_eq!(check(&wrong), gap, "{local}");
+        }
+        let mut scoped = p;
+        scoped.slots[0].owner = Some(scoped.component_defs[0].arm);
+        assert_eq!(check(&scoped), gap);
+    };
+    for calls in [[r#"" ""#, "term"], ["term", r#"" ""#]] {
+        let choice = r#"(seed.trim().isEmpty() ? "none" : "blur(2px)")"#;
+        check_callers(calls, "", choice);
+        check_callers(
+            calls,
+            "state query = seed",
+            &choice.replace("seed", "query"),
+        );
+        check_callers(
+            calls,
+            "derive clean = seed.trim()",
+            &choice.replace("seed.trim()", "clean"),
+        );
+        check_callers(calls, &format!("derive effect = {choice}"), "effect");
+    }
+}
+
+#[test]
 fn preview_keeps_column_rotations_in_paint() {
     use native_tables::NativeTables;
     const PREVIEW: NativeTables = {

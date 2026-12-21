@@ -7,8 +7,10 @@ mod check;
 mod collected;
 mod define;
 mod local;
+mod maps;
+pub use maps::{MapWriter, SourceMap};
 mod native;
-pub use native::native_product;
+pub use native::{native_product, native_product_with_map};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -30,6 +32,7 @@ pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
+const MAP: &str = "app.bundle.mjs.map";
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -516,7 +519,6 @@ fn run_bundler(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -581,7 +583,6 @@ fn bundle(
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);

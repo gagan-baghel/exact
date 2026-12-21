@@ -7,6 +7,7 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
     let recording = web::build_record::Recording {
         toolchain: &revision,
         previous: options.previous.as_deref(),
+        app_source_maps: options.app_source_maps,
     };
     let recording = Some(&recording);
     Ok(if let Some(embed) = &options.embed {
@@ -36,11 +37,13 @@ pub fn main() {
     let args = given.as_deref().unwrap_or_default();
     let json = args.iter().any(|s| s == "--json");
     let mut envelope = match &given {
-        Ok(args) => build(args, json).unwrap_or_else(web::usage),
+        Ok(args) => build(args, json).unwrap_or_else(|message| {
+            let maps = !json && args.iter().any(|arg| arg == "--map");
+            web::build_usage(message, maps)
+        }),
         Err(_) => web::usage("Arguments must be UTF-8"),
     };
-    let include_closure = args.iter().any(|s| s == "--closure");
-    if !include_closure {
+    if !args.iter().any(|s| s == "--closure") {
         if let Some(obj) = envelope.result.as_object_mut() {
             obj.remove("closure");
         }
@@ -66,6 +69,7 @@ pub fn main() {
 pub(super) struct Options {
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
+    app_source_maps: bool,
     agent_manifest: bool,
     test_hooks: bool,
     embed: Option<exact_static_web::EmbedBuild>,
@@ -79,46 +83,35 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         .get(1)
         .filter(|s| !s.starts_with('-'))
         .ok_or("Expected an app directory")?;
-    let mut out = None;
-    let mut fragment = None;
-    let mut previous = None;
-    let mut development = false;
-    let mut json = false;
-    let mut closure = false;
-    let mut agent_manifest = false;
-    let mut test_hooks = false;
-    let mut embed_flag = false;
-    let mut history: Option<String> = None;
-    let mut element: Option<String> = None;
-    let mut i = 2;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--dev" if !development => development = true,
-            "--json" if !json => json = true,
-            "--closure" if !closure => closure = true,
-            "--agent-manifest" if !agent_manifest => agent_manifest = true,
-            "--test-hooks" if !test_hooks => test_hooks = true,
-            "--embed" if !embed_flag => embed_flag = true,
-            flag @ ("--out" | "--fragment" | "--previous" | "--history" | "--element") => {
-                i += 1;
+    let mut flags = std::collections::BTreeSet::new();
+    let mut values = std::collections::BTreeMap::new();
+    let mut args = args[2..].iter().map(String::as_str);
+    while let Some(flag) = args.next() {
+        match flag {
+            "--dev" | "--json" | "--closure" | "--map" | "--agent-manifest" | "--test-hooks"
+            | "--embed"
+                if flags.insert(flag) => {}
+            "--out" | "--fragment" | "--previous" | "--history" | "--element" => {
                 let value = args
-                    .get(i)
+                    .next()
                     .filter(|s| !s.starts_with('-'))
                     .ok_or_else(|| format!("{flag} needs a value"))?;
-                let slot = match flag {
-                    "--out" => &mut out,
-                    "--fragment" => &mut fragment,
-                    "--previous" => &mut previous,
-                    "--history" => &mut history,
-                    _ => &mut element,
-                };
-                if slot.replace(value.clone()).is_some() {
+                if values.insert(flag, value).is_some() {
                     return Err(format!("{flag} is repeated"));
                 }
             }
-            flag => return Err(format!("Unexpected argument {flag}")),
+            _ => return Err(format!("Unexpected argument {flag}")),
         }
-        i += 1;
+    }
+    let development = flags.contains("--dev");
+    let test_hooks = flags.contains("--test-hooks");
+    let agent_manifest = flags.contains("--agent-manifest");
+    let embed_flag = flags.contains("--embed");
+    let fragment = values.get("--fragment").copied().map(str::to_owned);
+    let element = values.get("--element").copied().map(str::to_owned);
+    let app_source_maps = flags.contains("--map");
+    if app_source_maps && !flags.contains("--json") {
+        return Err("--map needs --json to return private TypeScript maps".into());
     }
     if test_hooks && !development {
         return Err("--test-hooks needs --dev".into());
@@ -141,10 +134,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         return Err("--element requires --embed".into());
     }
     use web::route_embed::HistoryMode;
-    let history_mode = match history.as_deref() {
-        None if embed_flag => HistoryMode::Memory,
+    let history_mode = match values.get("--history").copied() {
+        None | Some("memory") if embed_flag => HistoryMode::Memory,
         None | Some("document") => HistoryMode::Document,
-        Some("memory") if embed_flag => HistoryMode::Memory,
         Some("hash") if embed_flag => HistoryMode::Hash,
         Some(mode @ ("memory" | "hash")) => {
             return Err(format!("--history {mode} requires --embed"));
@@ -162,11 +154,12 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     Ok(Options {
         build: exact_static_web::Build {
             app: PathBuf::from(app),
-            out: PathBuf::from(out.ok_or("Expected --out DIRECTORY")?),
+            out: PathBuf::from(values.get("--out").ok_or("Expected --out DIRECTORY")?),
             development,
             fragment,
         },
-        previous: previous.map(PathBuf::from),
+        previous: values.get("--previous").map(PathBuf::from),
+        app_source_maps,
         agent_manifest,
         test_hooks,
         embed,
@@ -179,6 +172,13 @@ mod tests {
 
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn private_maps_require_a_json_build_result() {
+        assert!(flags(&["--map"]).is_err());
+        assert!(flags(&["--json", "--map"]).unwrap().app_source_maps);
+        assert!(flags(&["--json", "--map", "--map"]).is_err());
     }
 
     #[test]

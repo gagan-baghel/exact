@@ -430,9 +430,27 @@ class ScreenController: LaunchScreen {
     @inline(__always)
     private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any]? {
       #if NAVIGATION
-        // UIKit reads the presented stack separately. Omit the presenter's tabs too.
-        for nav in modals.navigation.values where !nav.isBeingDismissed {
-          if nav.presentingViewController?.presentedViewController === nav { return nil }
+        // A sheet can leave its presenter interactive. Use the mounted visit's
+        // published state, including any blocking sheet below an undimmed one.
+        lazy var entries = self.snapshot?.entries
+        var sheets = [UIView]()
+        for (group, nav) in modals.navigation where !nav.isBeingDismissed {
+          guard nav.presentingViewController?.presentedViewController === nav else { continue }
+          guard let root = nav.viewControllers.first, let sheet = nav.viewIfLoaded,
+            entries?.first(where: {
+              $0.modal_group == group && controllers[$0.visit] === root
+            })?.presenterLive == true
+          else { return nil }
+          sheets.append(sheet)
+        }
+        // UIKit asks each sheet for its own controls and viewless elements.
+        func page() -> [Any] {
+          if sheets.isEmpty { return content() }
+          return content().filter { element in
+            let container = (element as? UIAccessibilityElement)?.accessibilityContainer
+            guard let view = element as? UIView ?? container as? UIView else { return true }
+            return !sheets.contains { view.isDescendant(of: $0) }
+          }
         }
         if !navigation.isEmpty, let snapshot {
           let controllers =
@@ -481,10 +499,12 @@ class ScreenController: LaunchScreen {
               branch = parent
             }
           }
-          return bars + content()
+          return bars + page()
         }
+        return page()
+      #else
+        return content()
       #endif
-      return content()
     }
     #if !ACCESSIBILITY
       @inline(__always)

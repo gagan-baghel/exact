@@ -667,8 +667,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
-  [the calculation module](../apps/sheet/app.ts) against the remaining
-  Contract sources. Limit the grid to 512 rows, 26 columns and
+  [the calculation module](../apps/sheet/app.ts) against both
+  Contract sources `calculate` and `sortRows`. At build time, pass the
+  native names to the declaration generator and the exported names
+  to the bytecode builder. The document worker dispatches only the
+  declared snapshot and picture bindings to native code. Limit the
+  grid to 512 rows, 26 columns and
   6,144 cells including padding to the widest row.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
@@ -772,6 +776,20 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     remove earlier fills from the cleared cells. [Check](../host/windows/tests/sheet/app.rs)
     recalculation, undo and redo after clearing a column and undo
     after clearing a filled grid larger than the export limit.
+  - **Sort rows** takes two or more cells in one column of a
+    formula-free table. Show the full row span, key column and
+    endpoint values before asking for a direction. Include every
+    column in each record. The user excludes any heading. Keep the
+    draft separate. Escape, changing the selection or typing cancels
+    the choice. Request orders only during review.
+    Compare trimmed decimal literals by sign and digits, then
+    compare text in lowercase UTF-16 order. Keep blanks last and
+    preserve ties in both directions. Leave source strings intact.
+    Store the chosen permutation within the existing edit and text
+    budgets. Validate it on replay and resolve deferred fills before
+    moving rows. Invalidate from the first affected row. [Check
+    precision, offscreen cells, cancellation, undo and replay at
+    128 edits](../host/windows/tests/sheet/sort.rs).
   - **Fill down** or Ctrl+D in the grid copies the applied sources
     of the top row through a selection of at least two rows.
     **Fill right** or Ctrl+R copies the left column through at least

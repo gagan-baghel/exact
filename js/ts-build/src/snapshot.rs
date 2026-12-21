@@ -1138,6 +1138,10 @@ impl<'a> Visit<'a> for ModuleRefs {
     }
 }
 
+pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
+    scan_module(&Allocator::default(), text.to_owned(), SourceType::mjs()).map(|(clean, _)| clean)
+}
+
 fn scan_module(
     arena: &Allocator,
     mut text: String,

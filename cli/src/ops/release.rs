@@ -996,6 +996,7 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
     let recording = exact_static_web::build_record::Recording {
         toolchain,
         previous: None,
+        app_source_maps: false,
     };
     // The bundle command reports artifact revisions, never compressed sizes.
     exact_static_web::build_recorded_with_measure(

@@ -142,11 +142,18 @@ pub(super) fn admit_engine(
     plan: &Plan,
     origin: Option<&Origin>,
 ) -> std::result::Result<(), String> {
-    if origin.is_some_and(|o| o.account.is_some()) {
-        return exact_core_link::admit_ios_account(plan).map(drop);
-    }
-    let images = exact_core_link::plan_uses_images(plan) || crate::selection::native(plan, "Image");
-    exact_core_link::admit_ios(plan, images).map(drop)
+    admit_engine_with_sites(plan, origin, &mut Vec::new())
+}
+
+pub(super) fn admit_engine_with_sites(
+    plan: &Plan,
+    origin: Option<&Origin>,
+    sites: &mut Vec<exact_core_plan::AdmissionSite>,
+) -> std::result::Result<(), String> {
+    let account = origin.is_some_and(|o| o.account.is_some());
+    let images = exact_core_link::plan_uses_images(plan)
+        || !account && crate::selection::native(plan, "Image");
+    exact_core_link::admit_ios_with_sites(plan, images, account, sites).map(drop)
 }
 
 /// Apply the ordinary standalone iOS build's collection selection to the editor's compiled source.

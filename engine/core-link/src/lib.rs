@@ -7,8 +7,8 @@ use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
     binding_closed_values, grid_column_count, grid_guard_in_scope, grid_template_id,
     grid_templates, native_tables::NativeTables, paint, parse_scalar_open, style_operand,
-    theme_fixed_literal, Admission, AdmissionHost, Declaration, Direction, GridLink, Links,
-    Session, StyleColumn, StyleUnit, StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
+    theme_fixed_literal, Admission, AdmissionHost, AdmissionSite, Declaration, Direction, GridLink,
+    Links, Session, StyleColumn, StyleUnit, StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
 use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
@@ -26,10 +26,11 @@ use layout::driver;
 pub use layout::layout_link;
 mod native;
 pub use native::{
-    admit_ios, admit_ios_account, android_presenter_refusals, app_clipboard_writer,
-    check_android_commands, clipboard_writer, emit_appkit, emit_appkit_development,
-    emit_apple_with_sites, emit_module_development, emit_native, emit_native_with_colours,
-    emit_uikit, emit_uikit_development, enable_plan_updates, AndroidPresenterRefusal,
+    admit_ios, admit_ios_account, admit_ios_with_sites, android_presenter_refusals,
+    app_clipboard_writer, check_android_commands, clipboard_writer, emit_appkit,
+    emit_appkit_development, emit_apple_with_sites, emit_module_development, emit_native,
+    emit_native_with_colours, emit_uikit, emit_uikit_development, enable_plan_updates,
+    uikit_filter_repair, uikit_paint_repair, AndroidPresenterRefusal, UIKIT_FILTER_REPAIR,
     UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
@@ -116,7 +117,7 @@ pub use style::parse as parse_style;
 const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     borders: Some(exact_core_plan::read_border),
     block: Some(exact_core_plan::unsupported_blocks::<true>),
-    display_scope: Some(exact_core_plan::display_in_scope::<true>),
+    display_scope: Some(exact_core_plan::inputs_in_scope::<true>),
     grid: Some(grid::LINK),
     math: Some(style::math::attach),
     font_math: Some(style::math::resolve_font),
@@ -200,6 +201,13 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+// A dynamic session can evaluate the full condition. Product admission must
+// also prove that the selected filter reader can evaluate it.
+const PRODUCT_STYLES: StyleUnit = StyleUnit {
+    display_scope: Some(exact_core_plan::style_in_scope::<true, true>),
+    ..DYNAMIC_STYLES
+};
+
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
 /// (`LLP 1252` D2.2).
 const DYNAMIC_LITERAL_COLOURS: Links = Links {
@@ -207,7 +215,7 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::metric_literal_colours),
         parse: style::ios_literal,
-        ..DYNAMIC_STYLES
+        ..PRODUCT_STYLES
     }),
     ..DYNAMIC
 };
@@ -490,7 +498,7 @@ fn emit_for_with_sites(
     native_target: Option<NativeTarget>,
     literal_colours: bool,
     module_development: bool,
-    paint_gaps: &mut Vec<exact_plan::BindingsId>,
+    sites: &mut Vec<AdmissionSite>,
 ) -> Result<(String, bool, u32), String> {
     let target = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
     let host = target.presenter();
@@ -499,22 +507,22 @@ fn emit_for_with_sites(
         (true, _, _) => (terminal(), StyleColumn::Terminal),
         // Computed choices use the parser directly. Give it the same column as the Android session.
         (_, false, AdmissionHost::AndroidCanvas) => (dynamic(StyleColumn::Web), StyleColumn::Web),
-        (_, false, _) => (DYNAMIC, exact_kernel_style::style::metrics::column()),
+        (_, false, _) => (
+            Links {
+                styles: Some(&PRODUCT_STYLES),
+                ..DYNAMIC
+            },
+            exact_kernel_style::style::metrics::column(),
+        ),
         (_, true, AdmissionHost::AppKit) => (APPKIT_LITERAL_COLOURS, StyleColumn::Web),
         _ => (DYNAMIC_LITERAL_COLOURS, StyleColumn::Web),
     };
     let mut base_links = style_links.in_column(column);
-    if with_images {
-        base_links.property_mask |= exact_core_plan::IMAGES;
-    }
     let public_account = host == AdmissionHost::AndroidCanvas && p.account_call().is_some();
     if public_account {
         base_links = android_accounts(base_links, p);
     }
-    let providers = native::provider_mask(host, p);
-    base_links.property_mask |= providers;
-    let admission = base_links.admit_on(target, p, |_, _| {})?;
-    exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+    let (admission, providers) = native::admit_product(p, target, base_links, with_images, sites)?;
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
@@ -634,11 +642,11 @@ fn emit_for_with_sites(
         terminal_surface,
         style_links,
         host,
-        paint_gaps,
+        sites,
     )
     .unwrap_or_else(|| ("None".into(), false));
-    if host == AdmissionHost::UIKit && !paint_gaps.is_empty() {
-        return Err(native::paint_refusal(p, paint_gaps));
+    if host == AdmissionHost::UIKit && !sites.is_empty() {
+        return Err(native::paint_refusal(p, sites));
     }
     let mut data = "None".to_owned();
     if uses_data {
@@ -846,7 +854,7 @@ fn style_entries(
     terminal_surface: bool,
     base_links: Links,
     host: AdmissionHost,
-    paint_gaps: &mut Vec<exact_plan::BindingsId>,
+    paint_gaps: &mut Vec<AdmissionSite>,
 ) -> Option<(String, bool)> {
     use exact_kernel_style::StyleId;
     use paint::PaintField as F;
@@ -875,6 +883,7 @@ fn style_entries(
     let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
     let mut bound_block = false;
     let mut bound_display = false;
+    let mut filter_calls = false;
     let mut table_choices = BTreeSet::new();
     let mut computed = grid_choices;
     let mut open_scalar = false;
@@ -1169,7 +1178,7 @@ fn style_entries(
                     );
                     open_scalar = true;
                 } else if paint {
-                    paint_gaps.push(exact_plan::BindingsId(index as u32));
+                    paint_gaps.push(AdmissionSite::Binding(exact_plan::BindingsId(index as u32)));
                 } else if operand.is_some_and(exact_core_plan::open_style_supported) {
                     computed = true;
                     open_scalar = true;
@@ -1228,6 +1237,8 @@ fn style_entries(
             bound_block |= block;
             bound_display |= !block;
         }
+        filter_calls |=
+            id == StyleId::Filter && guarded && exact_core_plan::needs_guard_calls(p, &b);
         computed |= !paint;
         paints |= paint;
         bound_paint |= paint;
@@ -1278,7 +1289,11 @@ fn style_entries(
     };
     let components = !p.component_defs.is_empty();
     let optional = choices & exact_core_plan::OPTIONAL_DISPLAY != 0;
-    let display_scope = reader(bound_display, "display_in_scope", components);
+    let display_scope = if filter_calls {
+        format!("Some(exact_core_plan::style_in_scope::<{components}, {bound_display}>)")
+    } else {
+        reader(bound_display, "display_in_scope", components)
+    };
     let block = reader(bound_block, "unsupported_blocks", optional);
     let line_height = line_height.unwrap_or("None");
     let mut out =

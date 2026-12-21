@@ -232,7 +232,7 @@ impl Modules {
                     let files = assets.iter().filter_map(|(path, bytes)| {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
-                    let entry = exact_js_ts_build::account_esm(entry_rel, files)
+                    let entry = exact_js_ts_build::account_esm(entry_rel, files, None)
                         .map_err(|e| e.to_string())?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                     account_sources = true;

@@ -312,7 +312,7 @@ fn display_nested_rows_keep_component_arguments_and_slot_fills() {
 }
 
 #[test]
-fn only_a_bound_display_links_the_scope_check() {
+fn a_bound_display_needs_the_scope_check_and_a_colour_does_not() {
     const WITH: Links = include!(concat!(env!("OUT_DIR"), "/display-length.with.rs"));
     const COLOUR: Links = include!(concat!(env!("OUT_DIR"), "/colour.links.rs"));
     const NO_SCOPE: Links = Links {

@@ -1,6 +1,129 @@
 use std::process::Command;
 
 #[test]
+fn private_maps_follow_grouped_modules_without_changing_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = root.join("sample");
+    std::fs::create_dir(&app).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.maps","name":"Maps"}}"#,
+    );
+    write(
+        "app.ts",
+        "import {score} from './café%20'\nexport function rate(s: string) {return score(s)}",
+    );
+    write(
+        "café%20.ts",
+        "export function score(s: string): number {return s.length}",
+    );
+    let contract = "component App:\n  state draft = \"sample\"\n  resource points = rate(draft) as shape number else empty()\n  view:\n    text `${points}`\n";
+    write("app.contract", contract);
+    let compare = || {
+        let output = tempfile::tempdir_in(root).unwrap();
+        let root = output.path();
+        let run = |dir: &str, maps: bool| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
+            cmd.args(["--static-web", "build"])
+                .arg(&app)
+                .arg("--out")
+                .arg(root.join(dir))
+                .arg("--json");
+            if maps {
+                cmd.arg("--map");
+            }
+            let output = cmd.output().unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(output.status.success(), "{}", report["findings"]);
+            report
+        };
+        let plain = run("plain", false);
+        let mapped = run("mapped", true);
+        assert!(plain["result"].get("app_source_maps").is_none());
+        assert_eq!(
+            plain["receipt"]["input"]["inputs_sha256"],
+            mapped["receipt"]["input"]["inputs_sha256"]
+        );
+        assert_eq!(plain["result"]["files"], mapped["result"]["files"]);
+        let maps = mapped["result"]["app_source_maps"].as_object().unwrap();
+        for file in mapped["result"]["files"].as_array().unwrap() {
+            let name = file["file"].as_str().unwrap();
+            let published = std::fs::read(root.join("mapped").join(name)).unwrap();
+            assert_eq!(
+                published,
+                std::fs::read(root.join("plain").join(name)).unwrap(),
+                "{name}"
+            );
+            if let Some(record) = maps.get(name) {
+                use sha2::{Digest, Sha256};
+                assert!(!std::str::from_utf8(&published)
+                    .unwrap()
+                    .contains("sourceMappingURL"));
+                assert!(!root.join("mapped").join(format!("{name}.map")).exists());
+                assert_eq!(
+                    record["sha256"],
+                    format!("{:x}", Sha256::digest(&published))
+                );
+                assert_eq!(record["map"]["version"], 3);
+                assert!(record["map"].get("sourcesContent").is_none());
+            }
+        }
+        for asset in maps.keys() {
+            assert!(root.join("mapped").join(asset).is_file(), "{asset}");
+        }
+        maps.clone()
+    };
+    let maps = compare();
+    assert_eq!(maps.len(), 2);
+    for (asset, record) in maps {
+        assert!(asset.starts_with("assets/app.") && asset.ends_with(".mjs"));
+        let source = if asset.ends_with("/m0.mjs") {
+            "app.ts"
+        } else {
+            "café%20.ts"
+        };
+        assert_eq!(record["map"]["sources"], serde_json::json!([source]));
+    }
+
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        eprintln!("skipping the account bundle case without the TypeScript tools");
+        return;
+    }
+    write(
+        "app.json",
+        include_str!("../../web/tests/auth-cookie/app.json"),
+    );
+    write("app.contract", &contract.replace("component App:", "type Account = { state: string, subject: string, error: string, }\ncomponent App:\n  resource session = exactAccount() as shape Account"));
+    let bundled = compare();
+    assert_eq!(bundled.len(), 1);
+    let sources = bundled.values().next().unwrap()["map"]["sources"]
+        .as_array()
+        .unwrap();
+    for name in ["app.ts", "café%20.ts"] {
+        assert!(sources.iter().any(|source| source == name));
+    }
+}
+
+#[test]
+fn a_private_map_refusal_keeps_the_requested_map_in_the_suggested_command() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("site");
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build", "app", "--map", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!out.exists());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("outside the published directory"));
+    assert!(text.contains("exact --static-web build APP --out DIRECTORY --map --json"));
+    assert!(text.contains("web/REFERENCE.md#private-typescript-source-maps"));
+}
+
+#[test]
 fn a_build_without_bun_reports_its_brotli_counts() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");

@@ -243,6 +243,7 @@ component App:
     let rec1 = Recording {
         toolchain: "test-toolchain-1",
         previous: None,
+        app_source_maps: false,
     };
     let res1 = build_recorded(
         &Build {
@@ -260,6 +261,7 @@ component App:
     let rec2 = Recording {
         toolchain: "test-toolchain-1",
         previous: Some(&v1_out),
+        app_source_maps: false,
     };
     let res2 = build_recorded(
         &Build {

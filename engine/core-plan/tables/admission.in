@@ -431,6 +431,8 @@ admission! {
         (TintColor, Trim),
         (TintColor, IsEmpty),
         (TintColor, Length),
+        (Filter, Trim),
+        (Filter, IsEmpty),
         (BackgroundColor, First),
         (BackgroundColor, Includes),
         (BackgroundColor, StartsWith),

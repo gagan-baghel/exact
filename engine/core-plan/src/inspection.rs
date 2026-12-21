@@ -316,9 +316,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = styles.map(|s| StyleUnit {
-            baked: s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0),
-            ..*s
+        let region_styles = styles.copied().map(|mut s| {
+            s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
+            (host, s)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -480,7 +480,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
-        let controls_need_style = controls() && matches!(style, Some(P::GRID_COLUMNS | P::DISPLAY));
+        let filter = matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16);
+        let controls_need_style =
+            controls() && (filter || matches!(style, Some(P::GRID_COLUMNS | P::DISPLAY)));
         let unlinked = if !styled && (lowered || style.is_some()) {
             Some("style.unlinked")
         } else if SELECT & BORDERS == 0 && style.is_some_and(|p| p.border_style_side().is_some()) {
@@ -495,6 +497,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             written: b.written,
             ..Default::default()
         };
+        let mut closed = false;
         if let Some(reason) = unlinked {
             if bound_overflow(p, &b) {
                 c.refused_axis = Some("style.unlinked");
@@ -619,7 +622,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                                 .and_then(|unit| (unit.grid?.columns)(p, &b))
                                 .is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
-                    let closed = SELECT & BOUND_STYLE != 0
+                    closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             if style == Some(P::DISPLAY) {
                                 let word = v.as_str()?;
@@ -648,11 +651,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                     if let Some(gap) = environment_gap.filter(|_| closed) {
                         emit(gap);
                     }
-                    // A controls host cannot supply guard calls that it masks.
+                    // A dynamic binder can know calls that the entry does not link.
+                    let filter_guard = SELECT & GUARD_CALLS != 0
+                        && filter
+                        && closed
+                        && code::closed_values(p, &b, |_| Some(())).is_none();
+                    c.node_check = filter_guard;
                     let masked = SELECT & GUARD_CALLS != 0
                         && links.property_mask & GUARD_CALLS == 0
-                        && style == Some(P::DISPLAY)
-                        && computed::needs_guard_calls(p, &b);
+                        && (filter_guard
+                            || style == Some(P::DISPLAY) && computed::needs_guard_calls(p, &b));
+                    let dynamic = links.product.is_none() && SELECT & GUARD_CALLS != 0;
+                    let paint_ready =
+                        paint && (!filter || SELECT & MOUNTED_STYLE != 0 && (closed || dynamic));
                     c.computed = !masked
                         && !edge_missing
                         && (!block || (!other_display && block_guard.is_some()))
@@ -660,7 +671,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && SELECT & BOUND_STYLE != 0
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
-                        }) || paint)
+                        }) || paint_ready)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     has_computed |= c.computed;
                     if c.computed && block {
@@ -715,17 +726,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if let Some((unit, paint::PaintField::Border(side))) = styles.zip(
                 vocab::StyleId::from_bit(u32::from(b.id)).and_then(|sid| paint::field(sid.name())),
             ) {
-                let explicit = code::guarded_values::<SELECT>(p, &b, |v| {
-                    matches!(
-                        (unit.parse)(p, &b, &v),
-                        Some(Declaration::Paint(op))
-                            if !matches!(op.value, paint::PaintValue::Current)
-                    )
-                    .then_some(())
-                })
-                .is_some()
-                    || (code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_none()
-                        && unit.prepare(p, &b, true).is_some());
+                // An open binding has already passed the selected paint reader.
+                let explicit = !closed
+                    || code::guarded_values::<SELECT>(p, &b, |v| {
+                        matches!(
+                            (unit.parse)(p, &b, &v),
+                            Some(Declaration::Paint(op))
+                                if !matches!(op.value, paint::PaintValue::Current)
+                        )
+                        .then_some(())
+                    })
+                    .is_some();
                 c.border = u8::from(explicit) << side;
             }
         }
@@ -734,7 +745,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             && style_selection::percent_block_offset::<SELECT>(p, &b, styles);
         c.reverse_scroll =
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
-        c.node_check = c.reverse_scroll
+        c.node_check |= c.reverse_scroll
             || c.check_press_target
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
@@ -863,7 +874,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let mut box_cache = selected::BoxCache::new();
     let mut sig = Vec::new();
     let mut choices = const { links::positions(SELECT) }.then(Vec::new);
-    let mut display_checked = KeyTable::<bool>::new();
+    let mut guard_checked = KeyTable::<bool>::new();
     for (i, n) in p.nodes.iter().enumerate() {
         let node_id = NodesId(i as u32);
         if SELECT & links.property_mask & LISTS != 0
@@ -1301,17 +1312,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if SELECT & BOUND_STYLE != 0 && checked.computed && b.kind == BindingKind::Style {
                 let grid = b.id == StyleId::GridTemplateColumns as u16;
                 let display = b.id == StyleId::Display as u16;
+                let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
                 // The block reader checks its own narrower set of root guards and theme names.
-                if display
+                if (display || filter)
                     && checked.block_choice.is_none()
                     && ((checked.themed_display && in_region(n))
                         || !display_scope.is_some_and(|check| {
-                            let key = (u128::from(n.arm.map_or(u32::MAX, |a| a.0)) << 64)
+                            let key = (u128::from(filter) << 96)
+                                | (u128::from(n.arm.map_or(u32::MAX, |a| a.0)) << 64)
                                 | (u128::from(b.expr.offset) << 32)
                                 | u128::from(b.expr.len);
-                            let (idx, _) = display_checked
-                                .get_or_insert_with(key, || check(&mut scope, &n, &b));
-                            *display_checked.by_index(idx)
+                            let (idx, _) =
+                                guard_checked.get_or_insert_with(key, || check(&mut scope, &n, &b));
+                            *guard_checked.by_index(idx)
                         }))
                 {
                     mark(location, "style-binding.computed", false);

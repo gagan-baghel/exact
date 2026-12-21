@@ -501,6 +501,7 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "HeaderSearch.swift",
         "SearchResults.swift",
         "Inspector.swift",
+        "SheetReturn.swift",
     ] {
         assert!(
             host.join(presenter).is_file(),
@@ -660,13 +661,7 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     assert!(view.contains("func setImagePriority("));
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
-    let lookup = loader
-        .split_once("func lookupDecoded(")
-        .unwrap()
-        .1
-        .split_once("\n  }")
-        .unwrap()
-        .0;
+    let lookup = part(loader, "func lookupDecoded(", "\n  }");
     assert!(lookup.contains("touch(key)"));
     let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
     assert_eq!(hits.count(), 2);
@@ -1156,6 +1151,11 @@ fn worker_coretext_measurer_whitespace_enum_matches_kernel_schema() {
     assert!(!swift.contains("paragraph.whitespace == 1 ? 1"));
 }
 
+fn part<'a>(source: &'a str, from: &str, to: &str) -> &'a str {
+    let tail = &source[source.find(from).unwrap()..];
+    &tail[..tail.find(to).unwrap()]
+}
+
 #[test]
 fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     // 1. RowRasterHost: idle trait refresh, full trait signature, draft key separation,
@@ -1209,13 +1209,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(tabs.contains("view.autoresizingMask = []"));
     assert!(tabs.contains("layer.removeFromSuperlayer()"));
     assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));
-    let fallback = tabs
-        .split_once("private func activeContainerController(")
-        .unwrap()
-        .1
-        .split_once("\n  }")
-        .unwrap()
-        .0;
+    let fallback = part(tabs, "private func activeContainerController(", "\n  }");
     assert!(fallback.contains("if slotControllers.indices.contains(selectedTabIndex)"));
     assert!(fallback.contains("return slotControllers[selectedTabIndex]"));
     assert!(fallback
@@ -1244,21 +1238,20 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
 
     // 6. AccountOriginHost & Hooks: main queue observers and no baseAddress! force-unwrap.
     let apple_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let acct_host =
-        fs::read_to_string(apple_dir.join("account-origin/swift/AccountOriginHost.swift")).unwrap();
-    let acct_hooks =
-        fs::read_to_string(apple_dir.join("account-origin/swift/Hooks.swift")).unwrap();
+    let read = |path: &str| fs::read_to_string(apple_dir.join(path)).unwrap();
+    let acct_host = read("account-origin/swift/AccountOriginHost.swift");
+    let acct_hooks = read("account-origin/swift/Hooks.swift");
     assert!(!acct_host.contains("queue: nil"));
     assert!(!acct_hooks.contains("baseAddress!"));
 
     // 7. WorldAudio: no DispatchQueue.main.async in RT callback; lock-serialized configure & release.
-    let audio = fs::read_to_string(apple_dir.join("world/swift/WorldAudio.swift")).unwrap();
+    let audio = read("world/swift/WorldAudio.swift");
     assert!(!audio.contains("DispatchQueue.main.async"));
     assert!(audio.contains("final class AudioMismatchSignal"));
     assert!(audio.contains("func configureAndReplaceEngine("));
 
     // 8. DeliveryHost: locked FileHandle close & close() cancellation propagation.
-    let delivery = fs::read_to_string(apple_dir.join("delivery/swift/DeliveryHost.swift")).unwrap();
+    let delivery = read("delivery/swift/DeliveryHost.swift");
     assert!(delivery.contains("final class DeliveryCancelGate"));
     assert!(delivery.contains("private func closeSinkLocked()"));
     assert!(delivery.contains("cancelGate.cancelAll()"));
@@ -1266,10 +1259,9 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     // 9. Recycle & Vectors: GlyphTextView resets wireString, SceneVectorView interactive scrubbing,
     // no wire.hashValue cache key, RowRecycle resets UILabel/maskedCorners/ScopedPaintLayer/slop.
     let glyph = include_str!("../swift/GlyphTextView.swift");
-    let vec_host = fs::read_to_string(apple_dir.join("vectors/Host.swift")).unwrap();
-    let vec_view = fs::read_to_string(apple_dir.join("vectors/swift/VectorView.swift")).unwrap();
+    let vec_host = read("vectors/Host.swift");
+    let vec_view = read("vectors/swift/VectorView.swift");
     let recycle = include_str!("../swift/RowRecycle.swift");
-    let button = include_str!("../swift/Button.swift");
     let scopes = include_str!("../swift/ColourScopes.swift");
     assert!(glyph.contains("wireString = \"\""));
     assert!(!vec_host.contains("wire.hashValue"));
@@ -1315,11 +1307,24 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(!carrier.contains("exact_carrier_response(UInt16(response.statusCode))"));
     assert!(!dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
     assert!(dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
-    let dismiss = dialogs.split_once("private func dismiss(").unwrap().1;
-    let (waiting, _) = dismiss.split_once("let visibleView =").unwrap();
-    assert!(waiting.contains("|| dismissing != nil"));
-    assert!(waiting.contains("dismissing?.transitionCoordinator"));
-    assert!(waiting.contains("return waitAndRetry(coordinator)"));
+    let dismiss = part(dialogs, "private func dismiss(", "let visibleView =");
+    let (_, body) = dismiss
+        .split_once("|| dismissing != nil")
+        .expect("LLP 1172.007 E6 requires waiting for UIKit to finish dismissal");
+    assert!(body.contains("dismissing?.transitionCoordinator"));
+    let defers = |s: &str| {
+        let code = s.lines().map(|line| line.split("//").next().unwrap());
+        let mut words = code.flat_map(str::split_whitespace);
+        words.any(|word| word == "return")
+            && words.collect::<String>().replace(",)", ")") == "waitAndRetry(coordinator)}"
+    };
+    assert!(defers(body));
+    assert!(defers("return waitAndRetry(\n  coordinator,\n)\n\n}"));
+    assert!(!defers("waitAndRetry(coordinator)\n}"));
+    assert!(!defers("// return waitAndRetry(coordinator)\n}"));
+    assert!(!defers(
+        "waitAndRetry(coordinator)  // return waitAndRetry(coordinator)\n}"
+    ));
     assert!(applier.contains(
         "alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } }"
     ));
@@ -1330,10 +1335,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
 fn scene_activity_preserves_url_components_and_window_precedence() {
     let delegate = include_str!("../swift/App.swift");
     let window = include_str!("../swift/WindowHost.swift");
-    let part = |source: &'static str, from: &str, to: &str| {
-        let tail = &source[source.find(from).unwrap()..];
-        &tail[..tail.find(to).unwrap()]
-    };
     let app = |from, to| part(delegate, from, to);
     let method = |source, from| part(source, from, "\n  }").to_owned() + "\n  }";
     let fields = app("private var nextSessionId", "func sharedExactApp");

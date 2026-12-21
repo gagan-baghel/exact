@@ -111,9 +111,10 @@ fn a_region_makes_nothing_of_a_row_with_no_unit() {
         contract::compile(&source).unwrap()
     };
     let regions = DYNAMIC.regions.unwrap();
+    let styles = DYNAMIC.styles.map(|s| (DYNAMIC.admission_host(), *s));
     let work = |p: &exact_plan::Plan| {
         let shape = state::work_tests::allocations(|| {
-            (regions.shape)(p, DYNAMIC.styles, DYNAMIC.columns).unwrap();
+            (regions.shape)(p, styles.as_ref(), DYNAMIC.columns).unwrap();
         });
         let lower = state::work_tests::allocations(|| {
             (regions.lower)(p, DYNAMIC.body.lower, DYNAMIC.styles, DYNAMIC.columns, None).unwrap();

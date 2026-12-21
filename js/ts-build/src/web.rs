@@ -85,10 +85,11 @@ fn staged_sources(root: &Path) -> std::io::Result<BTreeMap<PathBuf, [u8; 32]>> {
 pub fn account_esm<'a>(
     entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    maps: Option<&mut Vec<crate::SourceMap>>,
 ) -> Result<Vec<u8>, BuildError> {
     let tools = Tools::resolve()?;
     let stage = tempfile::tempdir()?;
-    for (name, bytes) in files {
+    for (i, (name, bytes)) in files.into_iter().enumerate() {
         if !Path::new(name)
             .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
@@ -97,9 +98,30 @@ pub fn account_esm<'a>(
         }
         let path = stage.path().join(name);
         fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
+        if let Some(inputs) = &maps {
+            let map = inputs
+                .get(i)
+                .ok_or_else(|| bundle_error("missing browser input map"))?;
+            let js = std::str::from_utf8(bytes).map_err(|e| bundle_error(e.to_string()))?;
+            crate::maps::stage(&path, js, map)?;
+        } else {
+            fs::write(path, bytes)?;
+        }
     }
-    let mut files = emit(Command::new(tools.bundler()), stage.path(), entry, true)?;
+    let mut files = emit(
+        Command::new(tools.bundler()),
+        stage.path(),
+        entry,
+        true,
+        maps.is_some(),
+    )?;
+    if let Some(inputs) = maps {
+        crate::maps::compose(
+            &stage.path().join("__exact_web/index.mjs.map"),
+            inputs,
+            true,
+        )?;
+    }
     files
         .remove("index.mjs")
         .ok_or_else(|| bundle_error("Missing account module"))
@@ -206,7 +228,7 @@ pub fn bundle_app_sources(
         bundler.arg("--inject:./__exact_storage.mjs");
     }
     bundler.args(crate::define::setting_args(settings));
-    let files = emit(bundler, &stage, "__exact_entry.mjs", account)?;
+    let files = emit(bundler, &stage, "__exact_entry.mjs", account, false)?;
     if let Some((cache, key)) = pending {
         cache.last = Some(Box::new((key, files.clone())));
         cache.builds += 1;
@@ -219,7 +241,11 @@ fn emit(
     stage: &Path,
     entry: &str,
     account: bool,
+    source_map: bool,
 ) -> Result<Files, BuildError> {
+    if source_map {
+        bundler.args(["--sourcemap=external", "--sources-content=false"]);
+    }
     if account {
         // A fresh entry URL would still share its dependencies through the browser's
         // module map. Cache only the factory. Its body owns every module initializer.
@@ -259,6 +285,9 @@ fn emit(
     let meta = crate::checked_metafile(stage)?;
     let mut files = BTreeMap::new();
     for path in meta.outputs.keys() {
+        if source_map && path == "__exact_web/index.mjs.map" {
+            continue;
+        }
         let name = path
             .strip_prefix("__exact_web/")
             .filter(|s| s.ends_with(".mjs"))

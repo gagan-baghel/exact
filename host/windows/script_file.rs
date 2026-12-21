@@ -26,7 +26,7 @@ impl Document {
     pub fn new(plan: &Plan, input: impl Snapshot) -> Result<Self, String> {
         let native = Self::NAMES
             .iter()
-            .filter(|&&s| s != super::EXPORT)
+            .filter(|&&s| s == super::INPUT || s == "embeddedPicture")
             .map(|&s| String::from(s))
             .collect();
         #[cfg(feature = "embedded-pictures")]

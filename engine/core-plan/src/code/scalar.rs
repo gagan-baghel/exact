@@ -1,35 +1,17 @@
+use crate::display_scope::{guard_source, input_type, DisplayScope};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     vec::Vec,
 };
 use exact_plan::{
-    bytecode::instructions, ArmsId, BindingsRow, Opcode as Op, Plan, SlotsId, Stdlib,
-    TypeKind as Kind, TypesId,
+    bytecode::instructions, ArmsId, BindingsRow, Opcode as Op, Plan, Stdlib, TypeKind as Kind,
+    TypesId,
 };
 
-fn input_type<const COMPONENTS: bool>(
-    p: &Plan,
-    arm: Option<ArmsId>,
-    op: Op,
-    id: u32,
-    rotation: bool,
-) -> Option<TypesId> {
-    match op {
-        Op::LoadSlot => super::guard_slot::<COMPONENTS>(p, arm, SlotsId(id)),
-        Op::LoadDerive => {
-            let row = p.derives.get(id as usize)?;
-            if row.unsettled {
-                // Inlining can leave a Boolean argument in the caller's row.
-                // Check visibility at every read, even for a body already checked.
-                return (rotation
-                    && p.type_(row.ty).kind == Kind::Bool
-                    && crate::grid_guard_in_scope::<COMPONENTS>(p, arm, row.owner?))
-                .then_some(row.ty);
-            }
-            row.owner.is_none().then_some(row.ty)
-        }
-        _ => None,
-    }
+#[derive(Default)]
+struct Checked<'a> {
+    seen: BTreeSet<(bool, u32, usize)>,
+    scope: Option<&'a DisplayScope<'a>>,
 }
 
 pub(crate) fn boolean_choice<const COMPONENTS: bool>(
@@ -37,7 +19,21 @@ pub(crate) fn boolean_choice<const COMPONENTS: bool>(
     arm: Option<ArmsId>,
     b: &BindingsRow,
 ) -> bool {
-    result::<COMPONENTS, 0>(p, arm, b, None, &mut BTreeSet::new(), 0, false) == Some(Kind::Bool)
+    result::<COMPONENTS, 0, false>(p, arm, b, None, &mut Checked::default(), 0, false)
+        == Some(Kind::Bool)
+}
+
+pub(crate) fn filter_choice<const COMPONENTS: bool>(
+    scope: &DisplayScope<'_>,
+    arm: Option<ArmsId>,
+    b: &BindingsRow,
+) -> bool {
+    let check = result::<COMPONENTS, { crate::GUARD_CALLS }, true>;
+    let mut checked = Checked {
+        scope: Some(scope),
+        ..Default::default()
+    };
+    check(scope.plan, arm, b, None, &mut checked, 0, true) == Some(Kind::String)
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -48,19 +44,19 @@ pub(crate) fn scalar_choice<const SELECT: u32>(
     calls: bool,
 ) -> bool {
     matches!(
-        result::<true, SELECT>(p, arm, b, None, &mut BTreeSet::new(), 0, calls),
+        result::<true, SELECT, false>(p, arm, b, None, &mut Checked::default(), 0, calls),
         Some(Kind::Number | Kind::String)
     )
 }
 
 // The domain walk bounds the returned values. Check the stack on every path
 // to a decision, including predicates and alternatives inside derives.
-fn result<const COMPONENTS: bool, const SELECT: u32>(
+fn result<const COMPONENTS: bool, const SELECT: u32, const FILTER: bool>(
     plan: &Plan,
     arm: Option<ArmsId>,
     b: &BindingsRow,
     expected: Option<TypesId>,
-    seen: &mut BTreeSet<(u32, usize)>,
+    checked: &mut Checked<'_>,
     depth: usize,
     calls: bool,
 ) -> Option<Kind> {
@@ -68,17 +64,36 @@ fn result<const COMPONENTS: bool, const SELECT: u32>(
         return None;
     }
     let rotation = crate::paint::rotates(b);
+    // Local initializers and unsettled derives run in the mounted frame.
+    // Root derives run before late root slots are ready.
+    let mounted = FILTER && (expected.is_none() || arm.is_some());
+    let scope = checked.scope;
+    let check_body = result::<COMPONENTS, SELECT, FILTER>;
     let mut checked_input = |reader, op, id| {
-        let ty = input_type::<COMPONENTS>(plan, reader, op, id, rotation)?;
-        if op == Op::LoadDerive && seen.insert((id, depth)) {
-            let inner = BindingsRow {
-                expr: super::domain::alternative_body(plan, id)?,
-                ..*b
+        let ty = input_type::<COMPONENTS>(plan, reader, op, id, rotation, mounted)?;
+        let slot = op == Op::LoadSlot;
+        if slot && (!mounted || plan.slots[id as usize].owner.is_none()) {
+            return Some(ty);
+        }
+        if checked.seen.insert((slot, id, depth)) {
+            let (owner, expr) = if slot {
+                let local = &plan.slots[id as usize];
+                (local.owner, local.init)
+            } else if let Some(expr) = super::domain::alternative_body(plan, id) {
+                (plan.derives[id as usize].owner, expr)
+            } else {
+                if !COMPONENTS || !mounted {
+                    return None;
+                }
+                return scope?.text_argument(id, |arm, expr| {
+                    let arg = BindingsRow { expr, ..*b };
+                    check_body(plan, arm, &arg, None, checked, depth + 1, calls)
+                        == Some(Kind::String)
+                });
             };
-            let owner = plan.derives[id as usize].owner;
+            let inner = BindingsRow { expr, ..*b };
             let row = plan.type_(ty);
-            let check_body = result::<COMPONENTS, SELECT>;
-            let kind = check_body(plan, owner, &inner, Some(ty), seen, depth + 1, calls)?;
+            let kind = check_body(plan, owner, &inner, Some(ty), checked, depth + 1, calls)?;
             if kind != row.kind {
                 return None;
             }
@@ -140,6 +155,10 @@ fn result<const COMPONENTS: bool, const SELECT: u32>(
                 field_kind(row)?
             }
             Op::LoadItem | Op::LoadBound | Op::LoadIndex => {
+                let source = guard_source::<COMPONENTS>(plan, arm, arg, step.op)?;
+                if FILTER && !scope?.available::<COMPONENTS>(source.arm, source.subject) {
+                    return None;
+                }
                 let project = |item| {
                     let row = plan.type_(item);
                     if step.op == Op::LoadItem && row.kind == Kind::Record {
@@ -148,7 +167,7 @@ fn result<const COMPONENTS: bool, const SELECT: u32>(
                         Some(row.kind)
                     }
                 };
-                frame_input::<COMPONENTS>(plan, arm, step.op, arg, &mut checked_input, project)?
+                frame_input(plan, source, step.op, &mut checked_input, project)?
             }
             Op::BindLocal if stack.pop()? == Kind::Bool => {
                 locals += 1;
@@ -241,25 +260,22 @@ fn result<const COMPONENTS: bool, const SELECT: u32>(
 // Admission also checks the subject body before trusting its declared type.
 #[cfg(not(exact_core_no_std))]
 pub(crate) fn frame_kind(p: &Plan, arm: Option<ArmsId>, op: Op, depth: u64) -> Option<Kind> {
-    frame_input::<true>(
+    frame_input(
         p,
-        arm,
+        guard_source::<true>(p, arm, depth, op)?,
         op,
-        depth,
-        |owner, op, id| input_type::<true>(p, owner, op, id, false),
+        |owner, op, id| input_type::<true>(p, owner, op, id, false, false),
         |item| Some(p.type_(item).kind),
     )
 }
 
-fn frame_input<const COMPONENTS: bool>(
+fn frame_input(
     p: &Plan,
-    arm: Option<ArmsId>,
+    source: &exact_plan::RegionsRow,
     op: Op,
-    depth: u64,
     input: impl FnOnce(Option<ArmsId>, Op, u32) -> Option<TypesId>,
     project: impl FnOnce(TypesId) -> Option<Kind>,
 ) -> Option<Kind> {
-    let source = crate::display_scope::guard_source::<COMPONENTS>(p, arm, depth, op)?;
     if op == Op::LoadIndex {
         return Some(Kind::Number);
     }

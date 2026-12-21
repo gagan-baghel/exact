@@ -44,7 +44,7 @@ pub struct StyleUnit {
     pub borders: Option<exact_core::layout_seam::BorderReader>,
     /// Check flow and slot scope only for bindings that can select block layout.
     pub block: Option<BlockGuard>,
-    /// Each node that binds display must be able to read the guard's inputs.
+    /// Check display and filter guard inputs in their mounted frame.
     pub display_scope:
         Option<fn(&mut crate::DisplayScope<'_>, &exact_plan::NodesRow, &BindingsRow) -> bool>,
     pub grid: Option<GridLink>,
@@ -222,7 +222,7 @@ pub fn bind_guarded_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option
     bind_selected_style::<{ crate::GUARD_CALLS }>(p, b, parse)
 }
 
-pub(crate) fn needs_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
+pub fn needs_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && crate::code::closed_values(p, b, |_| Some(())).is_none()
         && guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_some()

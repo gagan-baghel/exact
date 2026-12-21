@@ -97,6 +97,7 @@ pub(crate) fn specialize(
     manifest: &serde_json::Value,
     test_hooks: bool,
     resolve: &mut crate::ResolveInput,
+    private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let names = source_names(compiled);
     let Some(name) = names.first().map(String::as_str) else {
@@ -214,7 +215,7 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve)
+    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
         .map_err(|reason| ineligible(&reason))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }

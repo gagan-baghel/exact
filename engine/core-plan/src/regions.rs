@@ -1,6 +1,6 @@
 use super::sites::{selected_layout_kind, BindingKey};
 use super::support::{Field, Lower};
-use crate::vocab::StyleId as S;
+use crate::{vocab::StyleId as S, AdmissionHost};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{any::Any, cell};
 use exact_core::keyed::{instances::Instances, schedule::Interval, tree::Node};
@@ -191,18 +191,25 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
 
 pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
-    styles: Option<&crate::StyleUnit>,
+    styles: Option<&(AdmissionHost, crate::StyleUnit)>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
+    let uikit = matches!(styles, Some((AdmissionHost::UIKit, _)));
+    let unit = styles.map(|(_, unit)| unit);
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
     Template::check(
         p,
         scopes::<ROWS>(p),
         |n| selected_layout_kind::<LISTS, ROWS>(p, n),
         |b| {
-            checked.borrow_mut().get_or_insert_with(*b, || {
-                classify_binding::<LISTS, ROWS>(p, b, styles, columns)
-            })
+            // UIKit checks every filter at its declaration, where a refusal
+            // can name the binding even when several arms share it.
+            if uikit && b.is_style(S::Filter) {
+                return Ok(None);
+            }
+            checked
+                .borrow_mut()
+                .get_or_insert_with(*b, || classify_binding::<LISTS, ROWS>(p, b, unit, columns))
         },
     )
 }

@@ -19,6 +19,9 @@ fn compile_ios_plan(source: &str) -> (tempfile::TempDir, exact_plan::Plan) {
     (dir, plan)
 }
 
+#[path = "blur_tests.rs"]
+mod blur;
+
 #[test]
 fn uikit_optional_gesture_keeps_the_translation_presenter() {
     let (app, plan) = compile_ios_plan(

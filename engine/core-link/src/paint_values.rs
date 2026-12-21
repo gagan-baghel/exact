@@ -2,10 +2,10 @@
 //! requiring an environment or a colour role has no fixed operand.
 use super::super::paint::{press_opacity_active, press_scale_active, PaintField, PaintOp};
 use super::{literal_pair, resolve_role_pair};
-use exact_core_plan::BindingKey;
+use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
-use exact_plan::{BindingKind, BindingsId, BindingsRow, Opcode, Plan, Value};
+use exact_plan::{BindingsId, BindingsRow, Opcode, Plan, Value};
 
 const _: () = {
     assert!(exact_motion::MAX_ANIMATIONS == exact_scene::motion::MAX_ANIMS);
@@ -68,14 +68,13 @@ pub(super) fn gradient(
 }
 
 pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
+    let clear = |value: Value| {
+        let filters = FilterList::parse(value.as_str()?)?;
+        (foreground_blur_radius(&filters) == Some(0.)).then_some(())
+    };
     plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Style
-            && b.id == StyleId::Filter as u16
-            && super::super::binding_closed_values(plan, &b, |value| {
-                let filters = FilterList::parse(value.as_str()?)?;
-                (foreground_blur_radius(&filters) == Some(0.)).then_some(())
-            })
-            .is_none()
+        b.is_style(StyleId::Filter)
+            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, clear).is_none()
     })
 }
 
@@ -98,9 +97,7 @@ pub(crate) const TRANSLATIONS: &[StyleId] = &[
 ];
 
 pub(crate) fn has_style_value(p: &Plan, b: &BindingsRow, styles: &[StyleId]) -> bool {
-    b.kind == BindingKind::Style
-        && styles.iter().any(|&id| b.id == id as u16)
-        && !literal_none(p, b)
+    styles.iter().any(|&id| b.is_style(id)) && !literal_none(p, b)
 }
 
 // A dynamic expression can start producing a nonempty value after launch.

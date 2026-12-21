@@ -1,4 +1,6 @@
-use exact_js_ts_build::{native_product, BuildMode, BuildRequest, PublicEnv};
+use exact_js_ts_build::{
+    native_product, native_product_with_map, BuildMode, BuildRequest, PublicEnv,
+};
 use serde::Deserialize;
 use std::io;
 use std::path::PathBuf;
@@ -15,6 +17,8 @@ struct Request {
     dep_root: Option<PathBuf>,
     dev: bool,
     skip_typecheck: bool,
+    #[serde(default)]
+    source_map: bool,
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -49,8 +53,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
     };
     let env = PublicEnv::for_app(request.settings, request.contract_reads);
-    let result = native_product(&req, &env, false)
-        .map(|(bundle, manifest, ibc)| [bundle, manifest, encode_hex(&ibc)]);
+    let result = if request.source_map {
+        native_product_with_map(&req, &env).map(|(product, map)| (product, Some(map)))
+    } else {
+        native_product(&req, &env, false).map(|product| (product, None))
+    }
+    .map(|((bundle, manifest, ibc), map)| {
+        let mut parts = vec![bundle, manifest, encode_hex(&ibc)];
+        parts.extend(map);
+        parts
+    });
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }

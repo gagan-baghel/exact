@@ -29,6 +29,11 @@ type Edit = {
   width: number,
 }
 
+type RowOrder = {
+  ascending: string,
+  descending: string,
+}
+
 type TableSource = {
   text: string,
   csv: bool,
@@ -56,6 +61,9 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
 
 fn displayed(cell: Cell) -> string:
   cell.result == "" ? cell.source : cell.result
+
+fn sortLabel(value: string) -> string:
+  value.trim() == "" ? "(blank)" : value
 
 fn step(index: number, size: number, key: string, back: string, forward: string) -> number:
   key == "Home" ? 0 : key == "End" ? size - 1 : key == forward ? min(index + 1, size - 1) : key == back ? max(index - 1, 0) : index
@@ -97,6 +105,7 @@ component SheetApp:
   state appliedDraft = false
   state loadedDraft = ""
   state confirming = false
+  state sorting = false
   state revisions: Edit[] = []
   state applied = 0
   state retained: SheetRow[] = []
@@ -156,7 +165,22 @@ component SheetApp:
   derive tooLarge = selectedBytes - 1 + copyEnd.length > 65536
   derive canClear = canFill && selectedBytes > (bottom - top + 1) * (right - left + 1)
   derive canSum = canFill && lineSelected && draft == "" && destination.address != "" && destination.source == "" && !confirming && !growsDown && !growsRight && !tooLarge
+  derive canSort = canFill && bottom > top && left == right && sheet.formulas == 0 && !confirming
+  resource orders = sortRows(tableRows.slice(top, bottom + 1).map(row => readCell(tableRows, row.index, left).source)) when sorting && canSort as shape RowOrder else empty()
+  derive canAscend = orders.ascending != "" && orders.ascending.length <= historyRoom
+  derive canDescend = orders.descending != "" && orders.descending.length <= historyRoom
+  action reviewSort:
+    if canSort:
+      sorting = true
+      focus("cancel-sort")
+  action cancelSort:
+    sorting = false
+    focus("selection")
+  action sortBy(order: string):
+    if sorting && canSort && !pending(orders) && !failed(orders) && ((canAscend && order == orders.ascending) || (canDescend && order == orders.descending)):
+      commit(Edit(row=top, column=left, text=order, fill="sort", height=bottom - top + 1, width=1))
   action requestClose:
+    sorting = false
     if applied > 0 || (draft != "" && draft != loadedDraft):
       preventDefault()
       confirming = true
@@ -169,6 +193,7 @@ component SheetApp:
       close()
   action typeValue(value: string):
     draft = value
+    sorting = false
     confirming = false
     appliedDraft = false
   action editCell:
@@ -199,6 +224,7 @@ component SheetApp:
     retained = tableRows.slice(0, max(sheet.start, first))
     resume = first
   action record(change: Edit):
+    sorting = false
     prepare(change)
     confirming = false
     revisions = revisions.slice(0, applied).concat([change])
@@ -229,6 +255,7 @@ component SheetApp:
   action undo:
     if applied > 0 && !pending(sheet):
       confirming = false
+      sorting = false
       if recent.fill == "expand":
         choose(recent.row, recent.column)
         firstColumn = max(0, recent.column + 1 - visibleCount)
@@ -239,10 +266,12 @@ component SheetApp:
   action redo:
     if applied < revisions.length && !pending(sheet):
       confirming = false
+      sorting = false
       prepare(nextChange)
       applied = applied + 1
       focus("selection")
   action choose(r: number, c: number):
+    sorting = false
     whole = ""
     activeRow = r
     activeColumn = c
@@ -255,6 +284,7 @@ component SheetApp:
   action toggle:
     showFormulas = !showFormulas
   action selectAll:
+    sorting = false
     whole = ""
     firstColumn = 0
     activeRow = 0
@@ -274,7 +304,10 @@ component SheetApp:
     if key == " " && event.ctrlKey != event.shiftKey && !event.altKey && !event.metaKey && active.address != "":
       selectLine(event.ctrlKey ? "column" : "row", activeRow, activeColumn)
       preventDefault()
-    if key == "Escape" && confirming:
+    if key == "Escape" && sorting:
+      cancelSort()
+      preventDefault()
+    elif key == "Escape" && confirming:
       keepEditing()
       preventDefault()
     elif key == "Escape" && active.address != "":
@@ -283,6 +316,7 @@ component SheetApp:
       anchorRow = activeRow
       anchorColumn = activeColumn
     if tableRows.length > 0 && (key == "Home" || key == "End" || key == "ArrowRight" || key == "ArrowLeft" || key == "ArrowDown" || key == "ArrowUp"):
+      sorting = false
       whole = ""
       let jumping = event.ctrlKey && !event.altKey && !event.metaKey
       let vertical = jumping && (key == "ArrowUp" || key == "ArrowDown")
@@ -306,6 +340,22 @@ component SheetApp:
           text (applied > 0 ? "Discard unsaved changes?" : "Discard this draft?") font-size=17 font-weight=600 color="light-dark(#663711, #ffdfaa)" flex=1
           button "Keep editing" id="keep" testId="keep" press=keepEditing aria-keyshortcuts="Escape" appearance="none" display="flex" align-items="center" justify-content="center" width=118 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#244996, #abcafa)" color="light-dark(#ffffff, #17213a)"
           button "Discard and close" testId="discard" press=discard appearance="none" display="flex" align-items="center" justify-content="center" width=152 height=32 border-radius=5 font-size=14 font-weight=600 background-color="light-dark(#ffffff, #30252a)" color="light-dark(#92281d, #ffb4a9)"
+      if sorting && canSort:
+        column gap=6 flex-shrink=0 padding=10 box-sizing="border-box" background-color="light-dark(#e1ebff, #283858)" border-radius=8:
+          row height=26 align-items="center" gap=8:
+            text `Sort A${top + 1}:${textAt(sheet.columns, sheet.columns.length - 1)}${bottom + 1} by ${textAt(sheet.columns, left)}` testId="sort-target" font-size=17 font-weight=700 color="light-dark(#193576, #e0eaff)" flex=1
+            button "Cancel" id="cancel-sort" press=cancelSort testId="cancel-sort" width=88 height=26 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=5 font-size=14 background-color="light-dark(#ffffff, #3d5073)" color="light-dark(#203956, #deecff)"
+          text "Whole rows move, including hidden columns. Leave headings out of the selection." font-size=14 color="light-dark(#203956, #deecff)"
+          row height=20 gap=12:
+            text `First · ${sortLabel(readCell(tableRows, top, left).source)}` testId="sort-first" font-size=14 flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#203956, #deecff)"
+            text `Last · ${sortLabel(readCell(tableRows, bottom, left).source)}` testId="sort-last" font-size=14 flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#203956, #deecff)"
+          if pending(orders) || failed(orders):
+            text (failed(orders) ? "Could not order these rows. Cancel to keep the table." : "Comparing rows…") height=32 font-size=14 color="light-dark(#203956, #deecff)"
+          else:
+            row height=32 gap=8 align-items="center":
+              button "Ascending" press=sortBy(orders.ascending) disabled=(!canAscend) testId="ascending" width=112 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-weight=600 font-size=14 background-color=(canAscend ? "light-dark(#2859bb, #abc7ff)" : "light-dark(#edf1f7, #343f53)") color=(canAscend ? "light-dark(#ffffff, #122749)" : "light-dark(#546179, #c3cad8)")
+              button "Descending" press=sortBy(orders.descending) disabled=(!canDescend) testId="descending" width=116 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-weight=600 font-size=14 background-color=(canDescend ? "light-dark(#2859bb, #abc7ff)" : "light-dark(#edf1f7, #343f53)") color=(canDescend ? "light-dark(#ffffff, #122749)" : "light-dark(#546179, #c3cad8)")
+              text (max(orders.ascending.length, orders.descending.length) > historyRoom ? "Undo an edit to make room." : orders.ascending == "" && orders.descending == "" ? "All keys compare equally." : orders.ascending == "" ? "Already ascending." : orders.descending == "" ? "Already descending." : "Numbers, then text, then blanks.") flex=1 testId="sort-hint" font-size=14 color="light-dark(#203956, #deecff)"
       row height=36 align-items="center" gap=8 flex-shrink=0:
         column width=6 height=24 border-radius=3 background-color="light-dark(#3964bf, #94b7fc)"
         text (input.csv ? "Sheet · CSV" : "Sheet") font-size=23 font-weight=700 color="light-dark(#192f55, #e3edff)" flex=1
@@ -374,12 +424,16 @@ component SheetApp:
                   text rangeAddress font-size=14 font-weight=700 color="light-dark(#254d92, #c5dcff)" testId="range"
                   if canSum:
                     button `Sum in ${destination.address}` press=addTotal testId="sum" aria-label=`Sum ${rangeAddress} in ${destination.address}` appearance="none" display="flex" justify-content="center" align-items="center" height=22 width=122 border-radius=4 font-size=14 font-weight=600 color="light-dark(#254d92, #c5dcff)" background-color="light-dark(#dfe9ff, #30456a)"
+                  if canSort && !sorting:
+                    button "Sort rows…" press=reviewSort testId="sort" appearance="none" display="flex" align-items="center" justify-content="center" height=22 width=96 font-size=14 font-weight=600 border-radius=5 color="light-dark(#254d92, #b5ccff)" background-color="light-dark(#dfebff, #304163)"
                   if growsDown || growsRight:
                     text (growsDown && growsRight ? "Both fills exceed 256 characters in a cell." : growsDown ? "Fill down exceeds 256 characters in a cell." : "Fill right exceeds 256 characters in a cell.") testId="fill-limit" font-size=14 color="light-dark(#a33025, #ffafa9)"
                   elif tooLarge:
                     text "Select less to copy up to 64 KiB." testId="copy-limit" font-size=14 color="light-dark(#a33025, #ffafa9)"
                   elif applied == 128:
                     text "128 edits. Undo or save a copy to keep your changes." font-size=14 color="light-dark(#a33025, #ffafa9)"
+                  elif filled == "sort":
+                    text "Sorted whole rows · Ctrl+Z to undo" testId="sorted" font-size=14 color="light-dark(#254d92, #b5ccff)"
                   elif filled == "clear":
                     text "Cleared selection · Ctrl+Z to undo" testId="cleared" font-size=14 color="light-dark(#254d92, #c5dcff)"
                   elif filled == "right":

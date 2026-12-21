@@ -422,13 +422,19 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
 
 #[test]
 fn blur_links_only_the_renderers_the_product_can_use() {
+    let active = r#"(q.trim().isEmpty() ? "none" : "blur(2px)")"#;
+    let quiet = r#"(q.trim().isEmpty() ? "none" : "blur(0px)")"#;
     for (filter, tier2, label, glyph) in [
-        ("none", false, false, false),
-        ("blur(0px)", true, false, false),
-        ("blur(2px)", false, true, false),
-        ("blur(2px)", true, true, true),
+        (r#""none""#, false, false, false),
+        (r#""blur(0px)""#, true, false, false),
+        (r#""blur(2px)""#, false, true, false),
+        (r#""blur(2px)""#, true, true, true),
+        (quiet, true, false, false),
+        (active, true, true, true),
     ] {
-        let source = format!("component App:\n  view:\n    text \"Meal\" filter=\"{filter}\"\n");
+        let source = format!(
+            "component App:\n  state q = \" \"\n  view:\n    text \"Meal\" filter={filter}\n"
+        );
         let plan = contract::compile(&source).unwrap();
         let mut sources = Vec::new();
         let hooks = super::swift_hooks::SwiftHooks {

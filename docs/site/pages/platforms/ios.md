@@ -102,6 +102,47 @@ cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.co
 
 To package the app for phones, the App Store or EAS Submit, follow [Export a mobile package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac).
 
+## Export a prepared file
+
+`exact check ios` and `exact check macos` both refuse `saveFile` and `showSaveFilePicker`. Contract recognizes `saveFile("export", "app:/data/prepared.zip", "Vocabulary.zip")` as a request to copy an existing file. `showSaveFilePicker` asks only for a destination. Neither command opens a panel or sends a completion event on these hosts. The iOS [file input](../controls.md#which-control-each-host-draws) imports files.
+
+For **Save As**, let an [app-owned module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) keep the prepared ZIP and present the picker. Run `exact module new deck` in the app directory and replace `modules/deck/module.contract` with this declaration.
+
+```contract modules/deck/module.contract
+module:
+  present exportDeck(suggestedName: string) -> bool
+```
+
+Implement `exportDeck` in `modules/deck/ios/Deck.swift` and [build a standalone app](#build-the-app) to include your Swift code. To suggest `Vocabulary.zip`, prepare the file under that name or stage a copy with that name. Pass its local URL to `UIDocumentPickerViewController(forExporting: [url], asCopy: true)`.
+
+Present the picker with [`self.context.present`](../../../@main/modules/AUTHORING.md#build-a-widget) and return its `Bool` result. Keep the delegate alive until the picker replies.
+
+- When [the delegate receives the exported copy’s URL](https://developer.apple.com/documentation/uikit/uidocumentpickerdelegate/documentpicker%28_%3Adidpickdocumentsat%3A%29), call `reply.send(true)`. Only then can you release the prepared file.
+- In `documentPickerWasCancelled`, call `reply.send(false)` and keep the ZIP for another try.
+- If the provider catches a write error, throw it or call `reply.fail(error)`. Keep the ZIP. UIKit has no separate delegate callback for write errors it handles in the picker.
+
+Use the same `app.contract` on iOS and [macOS](macos.md#export-a-prepared-file). Before the first press, `copied` is `none`. A reply of `false` means the user cancelled. A thrown error sets `failed(copied)`. Both leave the button available for another try.
+
+```contract app.contract
+use exportDeck from "local/deck"
+
+component App:
+  mutation copied as shape bool
+  action save:
+    send copied = exportDeck(suggestedName="Vocabulary.zip")
+  view:
+    column padding=24 gap=12:
+      button "Export" press=save disabled=(pending(copied) || (copied ?? false)) testId="export"
+      if pending(copied):
+        text "Saving…"
+      elif failed(copied):
+        text "Export failed. Try again."
+      elif copied ?? false:
+        text "Saved"
+      elif copied != none:
+        text "Cancelled. Try again."
+```
+
 ## Foldable layouts
 
 For foldable and dual-screen layouts, read `devicePosture`, `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()` and size panes with `env(viewport-segment-* x y)` lengths. The [Duo Lab example](https://github.com/expo/exact/tree/main/apps/duo-lab) exercises side-by-side and stacked pane arrangements on iOS, Android and the web.

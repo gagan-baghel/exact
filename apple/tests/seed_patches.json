@@ -315,8 +315,8 @@
         "dialog-behind-reachable"
       ],
       "infrastructure": false,
-      "find": "        let active = !silent && !(access.named && resolvedName().isEmpty)\n        view.isAccessibilityElement = false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal\n        if !active {\n",
-      "replace": "        let active = !silent && !(access.named && resolvedName().isEmpty)\n        view.isAccessibilityElement = active ? seeded(\"container-swallows\") : false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal && !seeded(\"dialog-behind-reachable\")\n        if !active {\n"
+      "find": "        let active = !silent && !(access.named && name.isEmpty)\n        view.isAccessibilityElement = false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal\n        if !active {\n",
+      "replace": "        let active = !silent && !(access.named && name.isEmpty)\n        view.isAccessibilityElement = active ? seeded(\"container-swallows\") : false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal && !seeded(\"dialog-behind-reachable\")\n        if !active {\n"
     },
     {
       "file": "Accessibility.swift",
@@ -481,8 +481,8 @@
         "back-reads-last"
       ],
       "infrastructure": false,
-      "find": "          return bars + content()\n        }\n",
-      "replace": "          return seeded(\"back-reads-last\") ? content() + bars : bars + content()\n        }\n"
+      "find": "          return bars + page()\n        }\n",
+      "replace": "          return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n        }\n"
     },
     {
       "file": "App.swift",

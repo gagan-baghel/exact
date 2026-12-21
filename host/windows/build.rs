@@ -8,11 +8,11 @@ mod manifest;
 fn main() {
     manifest::main();
     #[cfg(feature = "sheet")]
-    script("sheet", &["tableText"], "calculate");
+    script("sheet", ["tableText"], ["calculate", "sortRows"]);
     #[cfg(feature = "local-chat")]
-    script("local-chat", &[], "transcript");
+    script("local-chat", [], ["transcript"]);
     #[cfg(feature = "chat")]
-    script("chat", &["conversationText", "embeddedPicture"], "history");
+    script("chat", ["conversationText", "embeddedPicture"], ["history"]);
     #[cfg(feature = "files")]
     plain("files");
     #[cfg(feature = "player")]
@@ -40,7 +40,7 @@ fn plain(name: &str) {
 }
 
 #[cfg(feature = "script-file")]
-fn script(name: &str, sources: &[&str], export: &str) {
+fn script<const N: usize, const E: usize>(name: &str, native: [&str; N], exports: [&str; E]) {
     let dir = format!("../../apps/{name}");
     use exact_js_ts_build::{app_bytecode, BuildMode};
     use std::{fs, path::Path};
@@ -56,11 +56,10 @@ fn script(name: &str, sources: &[&str], export: &str) {
             .expect("check app.json")
             .expect("declare the Local Chat POST stream");
     }
-    let native = sources.iter().map(|s| String::from(*s)).collect::<Vec<_>>();
-    let types =
-        contract::typescript_exporting(&plan, None, &native).expect("generate declarations");
-    let code =
-        app_bytecode(input, &types, &[export.into()], BuildMode::Release).expect("build app.ts");
+    let types = contract::typescript_exporting(&plan, None, &native.map(String::from))
+        .expect("generate declarations");
+    let exports = exports.map(String::from);
+    let code = app_bytecode(input, &types, &exports, BuildMode::Release).expect("build app.ts");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join(format!("{name}.plan")), plan.encode()).expect("write plan");
     fs::write(out.join(format!("{name}.ibc")), code).expect("write bytecode");

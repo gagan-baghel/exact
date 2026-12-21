@@ -284,8 +284,11 @@ pub type RunLink = fn(
     &Plan,
     &mut dyn exact_core_eval::Scope,
 ) -> Result<exact_plan::Value, exact_core_eval::Trap>;
-pub type RegionShape =
-    fn(&Plan, Option<&StyleUnit>, Option<&'static crate::ColumnLink>) -> Result<(), &'static str>;
+pub type RegionShape = fn(
+    &Plan,
+    Option<&(crate::AdmissionHost, StyleUnit)>,
+    Option<&'static crate::ColumnLink>,
+) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.
 #[derive(Clone, Copy)]

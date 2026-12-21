@@ -388,7 +388,7 @@ final class HoverEvent: UIEvent {
 }
 
 final class Snapshot {
-    let entries: [ExactSceneEntry] = []
+    var entries: [ExactSceneEntry] = []
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
     deinit { raw.deallocate() }
     var nodesMap: [UInt32: ExactSceneNode] = [:]
@@ -484,6 +484,7 @@ final class SessionView: UIView {
     var navigation: [UInt32: UINavigationController] = [:]
     let dialogues = DialogStub()
     let modals = ProbeSheets()
+    var controllers = [UInt64: UIViewController]()
     func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
         fatalError("unexpected sheet dismissal")
     }
@@ -1187,6 +1188,12 @@ final class SessionView: UIView {
         sheet.setNavigationBarHidden(true, animated: false)
         sheet.modalPresentationStyle = .pageSheet
         modals.navigation[1] = sheet
+        var entry = ExactSceneEntry()
+        entry.node = 20
+        entry.visit = 2
+        entry.modal_group = 1
+        s.entries = [entry]
+        controllers[2] = sheetVC
         s.add(20, parent: -1, kind: .box, flags: 0, frame: bounds)
         let (sBtn, sField, sLink, sUnder, sHover, _, sRestored) = mountControls(in: sheetContent, base: 20, s: s)
 
@@ -1194,6 +1201,17 @@ final class SessionView: UIView {
         rootVC.present(sheet, animated: false) {
             window.layoutIfNeeded()
             check(published().isEmpty, "the sheet exposed its presenter to accessibility")
+            s.entries[0].order = 1 << 30
+            let caption = UIAccessibilityElement(accessibilityContainer: sheetContent)
+            let route = self.rootAccessibility { [rBtn, sBtn, caption] }
+            check(route.contains { $0 as? UIView === rBtn }, "an undimmed sheet hid the presenter")
+            check(!route.contains { $0 as? UIView === sBtn || $0 as? UIAccessibilityElement === caption },
+                  "the presenter repeated a sheet control or caption")
+            s.entries[0].visit = 3
+            check(published().isEmpty, "a stale sheet exposed the presenter")
+            s.entries[0].visit = 2
+            s.entries[0].order = 0
+            check(published().isEmpty, "a raised sheet left the presenter accessible")
             check(!sheetContent.isDescendant(of: self), "sheet setup: expected sheet outside SessionView")
             let hitSheetBtn = window.hitTest(self.center(of: sBtn, in: window), with: nil)
             check(hitSheetBtn === sBtn || hitSheetBtn?.isDescendant(of: sBtn) == true,

@@ -115,6 +115,15 @@ as the last argument and handle those names yourself. Keep application
 state in Contract. A call can start in a fresh interpreter. Closing a
 window retires pending replies.
 
+For a packaged document with several functions, list both sets of
+names in [build.rs](build.rs). Sheet uses
+`script("sheet", ["tableText"], ["calculate", "sortRows"])`.
+Keep all three names in the product's `SOURCES`. The document
+worker answers `tableText` from the snapshot and calls both exports
+in the same verified module. Use `array.at(index)` to read a
+computed index. To reorder a slice, use `splice` with the reordered
+elements. The compiler rejects writes through dynamic property keys.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -606,6 +615,21 @@ and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
 
+To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
+Select B2 and hold Shift while pressing Down four times. Choose
+**Sort rows**. Check that the panel says **Sort A2:G6 by B**. Leave
+the heading out of the selection. Choose **Ascending**. Vase and
+Bowl should come first in their original order. Tray stays last
+because its count is blank. Move across to G to check the batches.
+Ctrl+Z undoes the sort in one step.
+
+Select two or more cells in one column of a table without formulas.
+Sorting moves complete rows across all columns in that span. Numbers
+come first, then text, then blanks. The direction applies within
+the number and text groups. Equal keys keep their order. Press
+Escape to cancel. Editing the draft also cancels the choice.
+Sorting leaves the draft and the original file alone.
+
 To clear several cells, select a range, row or column. Choose **Clear**
 or press Delete in the grid. Ctrl+Z restores the whole selection,
 including formulas and cells outside the view. The draft stays intact.
@@ -1024,8 +1048,10 @@ must assign the argument directly to the bound state, before any reset.
 
 ```text
   state query = ""
+  state cursor = 0
   action filterPage(value: string):
     query = value
+    cursor = 0
   view:
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34

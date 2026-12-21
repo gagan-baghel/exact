@@ -1,8 +1,8 @@
-//! Inputs available to display choices at mount and during row replay.
+//! Inputs available to style choices at mount and during row replay.
 use alloc::{collections::BTreeSet, vec, vec::Vec};
 use exact_core::demand::bindings::DependencyOrder;
 use exact_core_regions::template::component_scopes;
-use exact_plan::{ArmsId, BindingsRow, Opcode, Plan, RegionKind};
+use exact_plan::{ArmsId, BindingsRow, Opcode, Plan, RegionKind, SlotsId, TypeKind, TypesId};
 
 #[derive(Default)]
 pub(super) struct FillCallers {
@@ -126,6 +126,52 @@ pub(super) fn guard_in_scope(p: &Plan, arm: Option<ArmsId>, owner: ArmsId) -> bo
     guard_frames::<false>(p, Some(&fills), arm, |id, _| id == owner, |_, _| true)
 }
 
+/// Root slots finish late initialization after the first derive pass and before mount.
+pub(super) fn guard_slot<const COMPONENTS: bool>(
+    p: &Plan,
+    arm: Option<ArmsId>,
+    id: SlotsId,
+    mounted: bool,
+) -> Option<TypesId> {
+    let slot = p.slot(id);
+    ((!slot.late || mounted && slot.owner.is_none())
+        && p.route_hold_slot() != Some(id)
+        && slot
+            .owner
+            .is_none_or(|owner| crate::grid_guard_in_scope::<COMPONENTS>(p, arm, owner)))
+    .then_some(slot.ty)
+}
+
+pub(super) fn input_type<const COMPONENTS: bool>(
+    p: &Plan,
+    arm: Option<ArmsId>,
+    op: Opcode,
+    id: u32,
+    rotation: bool,
+    mounted: bool,
+) -> Option<TypesId> {
+    match op {
+        Opcode::LoadSlot => guard_slot::<COMPONENTS>(p, arm, SlotsId(id), mounted),
+        Opcode::LoadDerive => {
+            let row = p.derives.get(id as usize)?;
+            if row.unsettled {
+                // The scope check covers the caller or the row's subject.
+                if mounted && row.owner.is_some() {
+                    return Some(row.ty);
+                }
+                // Inlining can leave a Boolean argument in the caller's row.
+                // Check visibility at every read, even for a body already checked.
+                return (rotation
+                    && p.type_(row.ty).kind == TypeKind::Bool
+                    && crate::grid_guard_in_scope::<COMPONENTS>(p, arm, row.owner?))
+                .then_some(row.ty);
+            }
+            row.owner.is_none().then_some(row.ty)
+        }
+        _ => None,
+    }
+}
+
 fn payload_region<'p, const COMPONENTS: bool>(
     p: &'p Plan,
     id: ArmsId,
@@ -216,16 +262,18 @@ const LATE: u8 = 1;
 const CALLER_ONLY: u8 = 2;
 const UNAVAILABLE: u8 = 4;
 
-/// Per-admission answers for derives and local initializers shared by display guards.
+/// Per-admission answers for derives and local initializers shared by style guards.
 pub struct DisplayScope<'p> {
     pub(super) plan: &'p Plan,
     pub(super) order: &'p [usize],
     pub(super) inputs: Option<Inputs>,
 }
 
+#[derive(Default)]
 pub(super) struct Inputs {
     ready: Vec<Readiness>,
     calls: Vec<BodyCalls>,
+    arguments: Vec<Argument>,
     blocked_arms: Vec<bool>,
     fills: FillCallers,
 }
@@ -259,40 +307,38 @@ fn prop_args(inputs: &[Argument], derive: usize) -> &[Argument] {
 
 // The ordinary derive order sees prop placeholders. Here the caller's
 // arguments and local initializers can also supply a display input.
-fn caller_inputs(
-    p: &Plan,
-    calls: &mut [BodyCalls],
-    fills: &mut FillCallers,
-) -> (Vec<Argument>, Vec<usize>) {
-    let mut inputs = Vec::new();
+fn caller_inputs(p: &Plan, inputs: &mut Inputs) -> Vec<usize> {
+    inputs.fills.regions = p.component_regions();
+    inputs.calls.resize(p.arms.len(), BodyCalls::default());
     for (caller, scope) in p.component_uses.iter().zip(component_scopes(p)) {
         if let Some(fill) = scope.slot_arm {
-            fills.add(p, fill, caller.arm);
+            inputs.fills.add(p, fill, caller.arm);
         }
         let def = p.component_def(caller.def);
-        let body = &mut calls[def.arm.0 as usize];
+        let body = &mut inputs.calls[def.arm.0 as usize];
         body.count += 1;
         body.unframed |= !scope.captured;
         for (prop, arg) in def.props.iter().zip(caller.args.iter()) {
-            inputs.push(Argument {
+            inputs.arguments.push(Argument {
                 prop: prop.0,
                 arm: caller.arm,
                 expr: p.arg(arg).expr,
             });
         }
     }
-    inputs.sort_by_key(|arg| arg.prop);
-    let mut order = input_order(p, &inputs);
+    inputs.blocked_arms = blocked_by_fill_cycle(p, &inputs.fills);
+    inputs.arguments.sort_by_key(|arg| arg.prop);
+    let mut order = input_order(p, &inputs.arguments);
     // A shared body can use a prop only when every caller supplies it.
     order.retain(|&i| {
         i >= p.derives.len()
             || p.derives[i].owner.is_none_or(|owner| {
-                let args = prop_args(&inputs, i);
-                (!args.is_empty() && args.len() == calls[owner.0 as usize].count)
+                let args = prop_args(&inputs.arguments, i);
+                (!args.is_empty() && args.len() == inputs.calls(owner).count)
                     || p.component_prop(i as u32).is_none()
             })
     });
-    (inputs, order)
+    order
 }
 
 fn input_order(p: &Plan, inputs: &[Argument]) -> Vec<usize> {
@@ -333,9 +379,34 @@ fn input_order(p: &Plan, inputs: &[Argument]) -> Vec<usize> {
     order.resolvable()
 }
 
+/// Only products with a filter that calls a text function need its type check.
+pub fn style_in_scope<const COMPONENTS: bool, const DISPLAY: bool>(
+    scope: &mut DisplayScope<'_>,
+    node: &exact_plan::NodesRow,
+    binding: &BindingsRow,
+) -> bool {
+    use crate::{vocab::StyleId, BindingKey};
+    if binding.is_style(StyleId::Filter) {
+        inputs_in_scope::<COMPONENTS>(scope, node, binding)
+            && crate::code::filter_choice::<COMPONENTS>(scope, node.arm, binding)
+    } else {
+        DISPLAY && display_in_scope::<COMPONENTS>(scope, node, binding)
+    }
+}
+
+/// A display-only product has no filter condition reader.
+pub fn display_in_scope<const COMPONENTS: bool>(
+    scope: &mut DisplayScope<'_>,
+    node: &exact_plan::NodesRow,
+    binding: &BindingsRow,
+) -> bool {
+    binding.id == crate::vocab::StyleId::Display as u16
+        && inputs_in_scope::<COMPONENTS>(scope, node, binding)
+}
+
 /// A binding reads in its node's frame. A derive reads in its own frame, even
 /// when the node that uses it is deeper in the tree.
-pub fn display_in_scope<const COMPONENTS: bool>(
+pub fn inputs_in_scope<const COMPONENTS: bool>(
     scope: &mut DisplayScope<'_>,
     node: &exact_plan::NodesRow,
     binding: &BindingsRow,
@@ -346,15 +417,37 @@ pub fn display_in_scope<const COMPONENTS: bool>(
     if scope.inputs.is_none() {
         scope.inputs = Some(scope.input_readiness::<COMPONENTS>());
     }
-    let inputs = scope.inputs.as_ref().unwrap();
-    !(COMPONENTS
-        && node
-            .arm
-            .is_some_and(|a| inputs.blocked_arms.get(a.0 as usize) == Some(&true)))
-        && scope.reads::<COMPONENTS>(node.arm, binding.expr, inputs) & UNAVAILABLE == 0
+    scope.available::<COMPONENTS>(node.arm, binding.expr)
 }
 
 impl DisplayScope<'_> {
+    pub(super) fn available<const COMPONENTS: bool>(
+        &self,
+        arm: Option<ArmsId>,
+        expr: exact_plan::Code,
+    ) -> bool {
+        let inputs = self.inputs.as_ref().unwrap();
+        !(COMPONENTS && arm.is_some_and(|a| inputs.blocked_arms.get(a.0 as usize) == Some(&true)))
+            && self.reads::<COMPONENTS>(arm, expr, inputs) & UNAVAILABLE == 0
+    }
+
+    // A component prop has a placeholder body. Its type must hold in every
+    // caller's frame, including callers that are not mounted at launch.
+    pub(super) fn text_argument(
+        &self,
+        id: u32,
+        mut accepts: impl FnMut(Option<ArmsId>, exact_plan::Code) -> bool,
+    ) -> Option<TypesId> {
+        let ty = self.plan.derives.get(id as usize)?.ty;
+        let row = self.plan.type_(ty);
+        let args = prop_args(&self.inputs.as_ref()?.arguments, id as usize);
+        (row.kind == TypeKind::String
+            && row.fields.is_empty()
+            && !args.is_empty()
+            && args.iter().all(|arg| accepts(arg.arm, arg.expr)))
+        .then_some(ty)
+    }
+
     fn reads<const COMPONENTS: bool>(
         &self,
         arm: Option<ArmsId>,
@@ -447,28 +540,18 @@ impl DisplayScope<'_> {
 
     fn input_readiness<const COMPONENTS: bool>(&self) -> Inputs {
         let p = self.plan;
-        let (mut calls, mut fills) = (Vec::new(), FillCallers::default());
-        let callers = (COMPONENTS && !p.component_defs.is_empty()).then(|| {
-            fills.regions = p.component_regions();
-            calls.resize(p.arms.len(), BodyCalls::default());
-            caller_inputs(p, &mut calls, &mut fills)
-        });
-        let locals = (callers.is_none() && p.slots.iter().any(|s| s.owner.is_some()))
-            .then(|| input_order(p, &[]));
-        let ordered = callers.as_ref().map(|(_, ids)| ids).or(locals.as_ref());
-        let slots = if ordered.is_some() { p.slots.len() } else { 0 };
-        let mut inputs = Inputs {
-            ready: vec![UNAVAILABLE; p.derives.len() + slots],
-            calls,
-            blocked_arms: if COMPONENTS {
-                blocked_by_fill_cycle(p, &fills)
-            } else {
-                Vec::new()
-            },
-            fills,
+        let mut inputs = Inputs::default();
+        let ordered = if COMPONENTS && !p.component_defs.is_empty() {
+            Some(caller_inputs(p, &mut inputs))
+        } else if p.slots.iter().any(|s| s.owner.is_some()) {
+            Some(input_order(p, &[]))
+        } else {
+            None
         };
+        let slots = if ordered.is_some() { p.slots.len() } else { 0 };
+        inputs.ready = vec![UNAVAILABLE; p.derives.len() + slots];
         let mut blocked = vec![false; if slots == 0 { 0 } else { p.arms.len() }];
-        for &i in ordered.map_or(self.order, Vec::as_slice) {
+        for &i in ordered.as_deref().unwrap_or(self.order) {
             let Some(row) = p.derives.get(i) else {
                 if ordered.is_some() {
                     let slot = &p.slots[i - p.derives.len()];
@@ -488,10 +571,7 @@ impl DisplayScope<'_> {
                 }
                 continue;
             };
-            let arguments = callers
-                .as_ref()
-                .map_or(&[][..], |(args, _)| prop_args(args, i));
-            if let Some(mut input) = arguments
+            if let Some(mut input) = prop_args(&inputs.arguments, i)
                 .iter()
                 .map(|arg| self.reads::<COMPONENTS>(arg.arm, arg.expr, &inputs))
                 .reduce(|a, b| a | b)
