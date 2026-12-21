@@ -204,7 +204,7 @@ pub(super) fn push_admission_missing(
         .get("modules.send")
         .filter(|_| ctx.host == "ios" && missing.contains_key("modules.send"))
         .map(|ids| {
-            let ranges = mapped_ranges(ctx, &sources, ids);
+            let ranges = mapped_ranges(ctx, &sources, ids, false);
             (ids, ios_module_refusal(ctx.plan, ids, ranges))
         });
     for (key, &total) in missing {
@@ -227,7 +227,7 @@ pub(super) fn push_admission_missing(
             }
         }
         let ranges = match sites {
-            Some(ids) => mapped_ranges(ctx, &sources, ids),
+            Some(ids) => mapped_ranges(ctx, &sources, ids, false),
             None => ranges_for_key(ctx, &sources, key),
         };
         let uses = occurrences(count);
@@ -299,7 +299,8 @@ pub(super) fn refusal_ranges(
             .map(|key| ranges_for_key(ctx, &sources, key))
             .unwrap_or_default();
     }
-    mapped_ranges(ctx, &sources, sites)
+    let values = key.is_some_and(|k| k.starts_with("host.android.paint."));
+    mapped_ranges(ctx, &sources, sites, values)
 }
 
 fn host_style_range(
@@ -405,17 +406,12 @@ fn ranges_for_key(
         };
         return sites.into_iter().filter_map(to_range).collect();
     }
-    let style = key
+    let field = key.strip_prefix("value.").unwrap_or(key);
+    let binding = field
         .strip_prefix("style.")
-        .or_else(|| key.strip_prefix("value.style."))
         .and_then(style_id_by_key)
-        .map(|id| (BindingKind::Style, id as u16));
-    let binding = style.or_else(|| {
-        let name = key
-            .strip_prefix("prop.")
-            .or_else(|| key.strip_prefix("value.prop."))?;
-        prop_id_by_key(name).map(|id| (BindingKind::Prop, id))
-    });
+        .map(|id| (BindingKind::Style, id as u16))
+        .or_else(|| prop_id_by_key(field.strip_prefix("prop.")?).map(|id| (BindingKind::Prop, id)));
     if let Some((kind, wire)) = binding {
         let ids = ctx
             .plan
@@ -425,7 +421,7 @@ fn ranges_for_key(
             .filter(|(_, b)| b.kind == kind && b.id == wire)
             .map(|(idx, _)| AdmissionSite::Binding(exact_plan::BindingsId(idx as u32)))
             .collect();
-        return mapped_ranges(ctx, sources, &ids);
+        return mapped_ranges(ctx, sources, &ids, false);
     }
     let event_name = key.strip_prefix("handlers.event.");
     let node_name = key.strip_prefix("node.");
@@ -493,26 +489,23 @@ fn mapped_ranges(
     ctx: &AdmissionContext<'_>,
     sources: &BTreeMap<&Path, &str>,
     ids: &BTreeSet<AdmissionSite>,
+    values: bool,
 ) -> Vec<Range> {
     let mut sites = BTreeSet::new();
+    let node_source = |index| ctx.map.node(index).map(|(file, (span, _))| (file, span));
     let binding_source = |index: usize, id| {
         let binding = ctx.plan.binding(id);
         ctx.map
             .binding_source(index, binding.kind, binding.id)
-            .or_else(|| ctx.map.node(index).map(|(file, (span, _))| (file, span)))
-    };
-    let node_source = |node: exact_plan::NodesId| {
-        ctx.map
-            .node(node.0 as usize)
-            .map(|(file, (span, _))| (file, span))
+            .or_else(|| node_source(index))
     };
     for row in ids {
         match row {
-            AdmissionSite::Node(node) => sites.extend(node_source(*node)),
+            AdmissionSite::Node(node) => sites.extend(node_source(node.0 as usize)),
             AdmissionSite::Handler(node, handler) => sites.extend(
                 ctx.map
                     .handler_source(node.0 as usize, ctx.plan.handler(*handler).event)
-                    .or_else(|| node_source(*node)),
+                    .or_else(|| node_source(node.0 as usize)),
             ),
             AdmissionSite::ModuleSource(_) | AdmissionSite::Send(_) => {}
             AdmissionSite::Resource(id) => sites.extend(ctx.map.resource_source(*id)),
@@ -555,7 +548,15 @@ fn mapped_ranges(
     }
     sites
         .into_iter()
-        .filter_map(|(file, span)| span_to_range(ctx.cwd, sources, file, span))
+        .filter_map(|(file, span)| {
+            if values {
+                let display = rel_display(ctx.cwd, &file.to_string_lossy());
+                if let Some(range) = ctx.map.attribute_value_range(span, &display) {
+                    return Some(range);
+                }
+            }
+            span_to_range(ctx.cwd, sources, file, span)
+        })
         .collect()
 }
 

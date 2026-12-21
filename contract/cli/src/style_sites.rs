@@ -4,6 +4,25 @@ use contract_syntax::Span;
 use exact_kernel_style::StyleId;
 
 impl SourceMap {
+    /// Select the value after the attribute name, through the last token
+    /// recorded by the parser even when the expression spans lines.
+    pub fn attribute_value_range(&self, span: Span, display: &str) -> Option<exact_diag::Range> {
+        let (_, text, _) = self.source_at(span)?;
+        let (_, name_end) = crate::edits::span_byte_range(text, span)?;
+        let (_, end) = crate::edits::span_byte_range(text, self.end(span))?;
+        let value = text
+            .get(name_end..end)?
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
+        Some(exact_diag::Range::in_text(
+            display,
+            text,
+            end - value.len(),
+            end,
+        ))
+    }
+
     /// The authored attribute and its range, before shorthand expansion.
     pub(crate) fn binding_location(
         &self,

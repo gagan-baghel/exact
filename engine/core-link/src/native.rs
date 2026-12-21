@@ -412,6 +412,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        Gradient,
+        BorderWidth,
+        ZIndex,
         BorderPattern,
         Range,
         PullToRefresh,
@@ -427,11 +430,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
     }
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
-        if b.kind != exact_plan::BindingKind::Style {
-            continue;
-        }
-        let site = AdmissionSite::Binding(BindingsId(index as u32));
-        if b.id == StyleId::Transition as u16 {
+        let Some(id) = b.style_id() else { continue };
+        let binding = BindingsId(index as u32);
+        let site = AdmissionSite::Binding(binding);
+        if id == StyleId::Transition {
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
@@ -445,15 +447,27 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
                 record(Gap::OpenTransition, site);
             }
         } else if matches!(
-            b.style_id(),
-            Some(StyleId::Animation | StyleId::ExitAnimation)
-        ) {
-            // The product omits playback, but mounting a view still reads the selected value.
-            if super::literal_value(p, &b).is_none()
-                && guarded_forms::<{ super::STYLE_CHOICES }>(p, &b, super::parse_style).is_none()
+            id,
+            StyleId::Animation
+                | StyleId::ExitAnimation
+                | StyleId::BackgroundImage
+                | StyleId::ZIndex
+        ) || super::style_operand(id)
+            .is_some_and(|prop| prop.border_width_side().is_some())
+        {
+            if super::literal_value(p, &b).is_some()
+                || guarded_forms::<{ super::STYLE_CHOICES }>(p, &b, super::parse_style).is_some()
             {
-                record(Gap::OpenAnimation, site);
+                continue;
             }
+            let gap = match id {
+                StyleId::Animation | StyleId::ExitAnimation => Gap::OpenAnimation,
+                StyleId::BackgroundImage => Gap::Gradient,
+                _ if exact_core_plan::presentation::accepts_open_scalar(p, binding) => continue,
+                StyleId::ZIndex => Gap::ZIndex,
+                _ => Gap::BorderWidth,
+            };
+            record(gap, site);
         } else if super::predicates::border_pattern(p, &b) {
             record(Gap::BorderPattern, site);
         }
@@ -477,6 +491,21 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
                 "host.android.animation".into(),
                 "Android cannot determine every value of this animation at build time.".into(),
                 "Use a complete literal animation string in each branch, including the delay, or omit the property.".into(),
+            ),
+            Gap::Gradient => (
+                "host.android.paint.background-image".into(),
+                "Android needs every gradient at build time.".into(),
+                "Use a complete literal `linear-gradient(...)` or `none` in each branch of `background-image`.".into(),
+            ),
+            Gap::BorderWidth => (
+                "host.android.paint.border-width".into(),
+                "Android cannot verify this border width is a length.".into(),
+                "Use a nonnegative number or include the unit in the string, for example `0.5px`.".into(),
+            ),
+            Gap::ZIndex => (
+                "host.android.paint.z-index".into(),
+                "Android cannot verify this stacking level.".into(),
+                "Use a signed 32-bit integer or `auto` for `z-index`.".into(),
             ),
             Gap::BorderPattern => (
                 "host.android.border-pattern".into(),

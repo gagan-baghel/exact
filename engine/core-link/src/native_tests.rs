@@ -319,3 +319,54 @@ fn runtime_translations_select_the_place_without_a_data_source() {
         assert_eq!(exact_origin_state::time::reads_wall_clock(&plan), localized);
     }
 }
+
+#[test]
+fn android_product_checks_paint_before_mounting() {
+    let source = r#"component App:
+  state open = false
+  state n = 5
+  state width = "1px"
+  state level = "auto"
+  state paint = "none"
+  action show:
+    width = `0.${n}px`
+    level = `${n}`
+    paint = `linear-gradient(${n}deg, red, blue)`
+    n = n + 1
+    open = true
+  view:
+    main opacity=(1 - n / 100):
+      button "Show" press=show
+      if open:
+        view background-image=(open ? "linear-gradient(red, blue)" : "none")
+        view z-index=level border-width=width
+        view z-index=`-${n}` border-left-width=`${n}.5px`
+      for item, i in [1, 2] key=item:
+        view z-index=item border-bottom-width=`${item}px`
+        view z-index=(1 - i) border-top-width=(n / 2)
+      Tile(size=`0.${n}px`, order=(n + 2))
+component Tile(size: string, order: number):
+  view:
+    view border-right-width=size z-index=order
+"#;
+    let plan = contract::compile(source).unwrap();
+    let seeds = [
+        (r#""linear-gradient(red, blue)""#, "paint"),
+        ("width = `0.${n}px`", "width = `0.${n}`"),
+        ("size=`0.${n}px`", "size=`0.${n}`"),
+        ("level = `${n}`", "level = `0.${n}`"),
+        ("order=(n + 2)", "order=(n / 2)"),
+        ("order=(n + 2)", "order=(n + 2147483647)"),
+        ("n = n + 1", "n = n / 2"),
+        ("[1, 2] key=item", "[1, 2.5] key=item"),
+        ("(1 - i)", "`0.${i}`"),
+    ];
+    for target in android_targets() {
+        let emit = |p: &Plan| emit_for(p, false, false, false, Some(target), false, false);
+        emit(&plan).unwrap();
+        for (from, to) in seeds {
+            let changed = contract::compile(&source.replace(from, to)).unwrap();
+            assert!(emit(&changed).is_err(), "{to}");
+        }
+    }
+}

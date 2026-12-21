@@ -4,6 +4,7 @@ pub use crate::paint::rotates;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
 pub mod literals;
+mod scalars;
 pub use crate::code::VIEWPORT_GUARD;
 use crate::sites::{enclosing, literal_prop, node_bindings, BindingKey};
 use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_STYLE, GUARD_CALLS};
@@ -13,6 +14,7 @@ use exact_plan::{
 };
 pub use exact_scene::TransitionTiming;
 use exact_schema::{PropId, StyleId};
+pub use scalars::accepts_open_scalar;
 use std::{borrow::Cow, collections::BTreeMap};
 
 /// Active policies, sorted by declaration, including drag handles and their targets.

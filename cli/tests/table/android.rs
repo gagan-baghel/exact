@@ -405,3 +405,55 @@ fn check_accepts_initial_end_only_on_the_standalone_host() {
         refused.findings
     );
 }
+
+#[test]
+fn android_locates_invalid_paint_values_before_building() {
+    let source = r#"component App:
+  state n = 5
+  state open = false
+  action show:
+    open = true
+  view:
+    main opacity=(1 - n / 100):
+      button "Show" press=show
+      if open:
+        view background-image=(open ? `linear-gradient(${n}deg, red, blue)` : "none")
+      list flex=1:
+        for i in [1, 2] key=i:
+          view border-width=`0.${n}`
+      Tile(order=`0.${n}`)
+component Tile(order: string):
+  view:
+    view z-index=order
+"#;
+    let fixed = source
+        .replace(
+            "`linear-gradient(${n}deg, red, blue)`",
+            r#""linear-gradient(red, blue)""#,
+        )
+        .replace("border-width=`0.${n}`", "border-width=`0.${n}px`")
+        .replace("order=`0.${n}`", "order=`${n}`");
+    for command in [
+        "exact check android",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (key, line, value, repair) in [
+            (
+                "background-image",
+                10,
+                r#"(open ? `linear-gradient(${n}deg, red, blue)` : "none")"#,
+                "literal",
+            ),
+            ("border-width", 13, "`0.${n}`", "px"),
+            ("z-index", 17, "order", "integer"),
+        ] {
+            let issue = finding(&out, &format!("host.android.paint.{key}")).unwrap();
+            assert_eq!(binding_sites(issue, source), [(line, value)]);
+            assert!(issue.expected.as_deref().unwrap().contains(repair));
+        }
+        let ok = run_app(command, &fixed);
+        assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
+    }
+}
