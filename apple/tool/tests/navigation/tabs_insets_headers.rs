@@ -192,6 +192,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
 
     let seeds = [
         (
+            "clipped-detail",
+            "whole.intersection(window.union(content))",
+            "whole.union(window.intersection(content))",
+            "detail clipping reduced the window width",
+        ),
+        (
             "drop-pre-push-items",
             "applyChromeBarItems(destination, routeNode: entry.node, chrome: row, in: snapshot)",
             "let _ = row",

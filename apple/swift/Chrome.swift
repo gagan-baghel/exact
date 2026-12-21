@@ -383,7 +383,13 @@ extension SessionView {
       let c = controllers[e.visit]
     else { return nil }
     let content = chromeRect(e)
-    let whole = c.view.bounds
+    var whole = c.view.bounds
+    if e.column != 0 {
+      // UIKit can clip the old detail to a shrinking window. Only the part
+      // of each inset inside the session can reduce the new viewport.
+      let window = c.view.convert(bounds, from: self)
+      whole = whole.intersection(window.union(content))
+    }
     // The viewport pays only the platform's insets. An authored outlet may occupy
     // part of the session; feeding its height back into layout shrinks it each turn.
     return bounds.inset(

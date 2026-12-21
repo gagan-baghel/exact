@@ -293,6 +293,28 @@ struct PrePushAndInsetProbeMain {
     snap.names[20] = "Detail"
     host.snapshot = snap
 
+    // The old detail still extends 75 points past the resized session.
+    do {
+      final class DetailGuide: UILayoutGuide {
+        override var layoutFrame: CGRect { CGRect(x: 0, y: 20, width: 274, height: 412) }
+      }
+      final class DetailView: UIView {
+        override var safeAreaLayoutGuide: UILayoutGuide { DetailGuide() }
+      }
+      let session = SessionView(frame: CGRect(x: 0, y: 0, width: 594, height: 432))
+      let scene = Snapshot()
+      scene.entries = [home, ExactSceneEntry(visit: 2, node: 20, outlet: 100, column: 1)]
+      session.snapshot = scene
+      session.viewportCover = false
+      session.navigation[100] = UINavigationController()
+      let page = UIViewController()
+      page.view = DetailView(frame: CGRect(x: 320, y: 0, width: 349, height: 432))
+      session.addSubview(page.view)
+      session.controllers[2] = page
+      check(session.nativeContentRect?.width == 594, "detail clipping reduced the window width")
+      check(session.nativeContentRect?.minY == 20, "window lost the bar inset")
+    }
+
     // 1. pushAnimated projects destination chrome bar items AND disabled Back item before
     //    pushViewController starts, preserving item identity across settled reconciliation (B4).
     let homeVC = host.modalEntryController(home)
