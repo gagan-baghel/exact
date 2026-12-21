@@ -730,6 +730,9 @@ Press Ctrl+C or choose
 **Copy cell** or **Copy range** to copy the displayed text. Sheet
 preserves empty cells and separates columns with tabs. If the text
 exceeds 64 KiB, select a smaller range.
+When copying several rows of one column, Sheet adds a final line
+break if the last cell is empty. Pasting the column then clears
+the corresponding cell at the destination.
 
 Give a virtualized list a positive literal row estimate such as
 `estimated-item-height=42`. A state value or a computed height can

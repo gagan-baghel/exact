@@ -7,7 +7,7 @@ use exact_core_eval::{op, ResourcePart, Scope, Step, Trap};
 use exact_plan::{BindingsId, Code, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 use super::components::ComponentScope;
-use super::Lower;
+use super::{Group, Lower, Site};
 
 pub(super) const LITERAL_BODY: u32 = u32::MAX;
 
@@ -60,62 +60,89 @@ pub(super) fn check_bindings<E: From<&'static str>>(
     )
 }
 
-/// Validate every distinct bytecode body reachable in the forest, including closed arms,
-/// without retaining any lowered step vectors or maps after lowering completes.
-pub(super) fn validate_bodies(
-    template: &super::Template,
-    p: &Plan,
-    lower: Lower,
-) -> Result<(), String> {
-    let mut checked_strings: Vec<u64> = Vec::new();
-    let mut seen_bodies = exact_plan::code_pool::CodeInterner::new(p);
-    let mut validate = |code: Code| -> Result<(), String> {
-        if code.len == 6 {
-            let bytes = p.code_at(code);
-            if let Some((Opcode::Str, id)) = literal(&bytes) {
-                let index = id as usize;
-                if index < p.strings.len() {
-                    if mark_bit(&mut checked_strings, p.strings.len(), index)
-                        && lower(&bytes)?.len() != 2
-                    {
-                        return Err("regions.arm-bindings".into());
-                    }
-                    return Ok(());
+impl super::Forest {
+    pub(super) fn check_arm(&self, p: &Plan, arm: u32) -> Result<(), Trap> {
+        if !self.checked(arm) {
+            self.validate_bodies(p, Group::Arm(arm)).map_err(|_| {
+                Trap::Constraint(
+                    "regions.arm-bindings. Rebuild the plan and its evaluator together.",
+                )
+                .at(exact_core_eval::ReadSite::Region(
+                    p.arms[arm as usize].region.0,
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The selector and key belong to the enclosing group. Stop at each choice
+    /// and slot outlet until the renderer knows which arm or fill to enter.
+    pub(super) fn validate_bodies(&self, p: &Plan, group: Group) -> Result<(), String> {
+        let mut seen = exact_plan::code_pool::CodeInterner::new(p);
+        let lower = self.bodies.borrow().lower;
+        self.check_group(p, group, 0, &mut |code| {
+            seen.get_or_try_insert(code, |bytes| {
+                let steps = lower(bytes)?;
+                if matches!(literal(bytes), Some((Opcode::Str, _))) && steps.len() != 2 {
+                    return Err("regions.arm-bindings".into());
                 }
+                Ok(())
+            })
+        })
+    }
+
+    fn check_group(
+        &self,
+        p: &Plan,
+        group: Group,
+        depth: usize,
+        check: &mut dyn FnMut(Code) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if depth > 128 {
+            return Err("regions.depth".into());
+        }
+        if let Group::Arm(id) = group {
+            if self.checked(id) {
+                return Ok(());
+            }
+            for &(_, slot) in self.arm_slots(id) {
+                check(p.slot(slot).init)?;
             }
         }
-        seen_bodies.get_or_try_insert(code, |bytes| lower(bytes).map(drop))
-    };
-    check_bindings(
-        p,
-        &template.tree,
-        &template.scopes,
-        |_| Ok(()),
-        |binding| {
-            // Admission checks the literal shape of rows with no runtime reader.
-            if !template.unread.is_some_and(|unread| unread(binding)) {
-                validate(binding.expr)?;
+        for child in self.tree.children(group) {
+            match child.unpack() {
+                Site::Node(id) => {
+                    for id in p.node(NodesId(id)).bindings.iter() {
+                        let binding = p.binding(id);
+                        if !self.unread.is_some_and(|skip| skip(&binding)) {
+                            check(binding.expr)?;
+                        }
+                    }
+                    self.check_group(p, Group::Node(id), depth + 1, check)?;
+                }
+                Site::Branch(id) => {
+                    let r = &p.regions[id as usize];
+                    check(r.subject)?;
+                    if r.kind == RegionKind::Each {
+                        check(r.key)?;
+                    }
+                }
+                Site::Use(id) => {
+                    let call = &p.component_uses[id as usize];
+                    for arg in call.args.iter() {
+                        check(p.arg(arg).expr)?;
+                    }
+                    let def = p.component_def(call.def);
+                    self.check_group(p, Group::Arm(def.arm.0), depth + 1, check)?;
+                }
+                Site::Slot(_) => {}
             }
-            Ok::<_, String>(())
-        },
-    )?;
-    for r in &p.regions {
-        validate(r.subject)?;
-        if r.kind == RegionKind::Each {
-            validate(r.key)?;
         }
-    }
-    for s in &p.slots {
-        if s.owner.is_some() {
-            validate(s.init)?;
+        if let Group::Arm(id) = group {
+            self.arms.mark(id as usize, super::ArmFlags::CHECKED);
         }
+        Ok(())
     }
-    for caller in &p.component_uses {
-        for arg in caller.args.iter() {
-            validate(p.arg(arg).expr)?;
-        }
-    }
-    Ok(())
 }
 
 /// Inspect the literal without allocating a value or a step vector.

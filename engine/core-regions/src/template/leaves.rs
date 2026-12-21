@@ -29,6 +29,8 @@ impl Forest {
 
     fn stateless_row(&self, region: u32, p: &Plan) -> Option<u32> {
         let arm = p.regions.get(region as usize)?.arms.iter().next()?.0;
+        // A fast path can replay only a row that passed ordinary entry.
+        self.checked(arm).then_some(())?;
         let id = single_node(self, Group::Arm(arm))?;
         (!self.scoped(arm as usize)).then_some(id)
     }
@@ -295,7 +297,7 @@ impl Forest {
             return None;
         }
         let arm = p.regions.get(region as usize)?.arms.iter().next()?.0;
-        if self.scoped(arm as usize) {
+        if !self.checked(arm) || self.scoped(arm as usize) {
             return None;
         }
         let mut group = Group::Arm(arm);
@@ -316,7 +318,7 @@ impl Forest {
                         .iter()
                         .find(|a| self.arm_contains_node(p, Group::Arm(a.0), declaration))?
                         .0;
-                    if self.scoped(next as usize) {
+                    if !self.checked(next) || self.scoped(next as usize) {
                         return None;
                     }
                     branch_regions.push(branch_region);

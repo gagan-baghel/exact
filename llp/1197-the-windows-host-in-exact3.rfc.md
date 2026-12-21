@@ -484,8 +484,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   order](../host/windows/tests/window.rs) and [copying values and
   formulas](../host/windows/tests/sheet/app.rs). Sheet copies the
   rectangle in reading order with tabs between cells and a newline
-  between rows. Reject nulls at import. Count the UTF-8 bytes of
-  the displayed selection before enabling Copy. A formula can
+  between rows. For a single column with multiple rows and an empty
+  last cell, include a final newline. Paste consumes one terminator.
+  [Check the last blank and the byte limit](../host/windows/tests/sheet/history.rs).
+  Reject nulls at import. Count the UTF-8 bytes including any
+  terminator before enabling Copy. A formula can
   expand beyond the limit even when its source fits.
 - **Audio.** A packaged display can select `desktop-audio` for the
   built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)

@@ -104,3 +104,32 @@ fn burst_trim_releases_row_capacity_and_keeps_subscriptions() {
     s.action(ActionsId(1), &[]).unwrap();
     assert_eq!(s.reader().get(slot).unwrap().text, "yes");
 }
+
+#[test]
+fn mounting_keyed_rows_leaves_unrelated_action_pages_cold() {
+    let mut p = contract::compile(
+        r#"component App:
+  state items = ["a", "b"]
+  action swap:
+    items = ["b", "a"]
+  view:
+    column:
+      for item in items key=item:
+        text item
+"#,
+    )
+    .unwrap();
+    let body = p.code(p.actions[0].body).to_vec();
+    p.code.to_mut().resize(64 * 1024, 0);
+    p.actions[0].body.offset = p.code_len() as u32;
+    p.code.to_mut().extend(body);
+    p.code.to_mut().resize(80 * 1024, 0);
+    let mut admitted = Admitted::<true, { u32::MAX }>::new(&p, crate::tests::DYNAMIC).unwrap();
+    // Reopen the same bytes with a cold page cache to isolate mount from admission.
+    let cold = Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&p.encode()).unwrap();
+    assert!(cold.is_code_paged());
+    admitted.plan = crate::PlanRef::new(cold);
+    let session = admitted.boot(1, Default::default(), "/", 0.).unwrap();
+    assert_eq!(installed_rows(&session).0.kept.len(), 2);
+    assert_eq!(admitted.plan().code_cache_pages(), 1);
+}

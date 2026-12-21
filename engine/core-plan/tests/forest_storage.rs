@@ -18,10 +18,11 @@ use std::rc::Rc;
 #[path = "storage/allocations.rs"]
 mod allocations;
 
-struct Toggle(bool);
+struct Toggle(bool, usize);
 impl Scope for Toggle {
     fn slot(&mut self, id: SlotsId, _: usize) -> Result<Value, Trap> {
         assert_eq!(id.0, 0);
+        self.1 += 1;
         Ok(Value::Bool(self.0))
     }
     fn executable(&self, _: u32) -> Option<Rc<[Step]>> {
@@ -111,14 +112,14 @@ fn arm_programs_share_storage_and_preserve_initializer_order() {
             gated::render(
                 forest,
                 &p,
-                &mut Toggle(on),
+                &mut Toggle(on, 0),
                 &live,
                 &writes,
                 &mut Open,
                 &mut None,
             )
         } else {
-            forest.render(&p, &mut Toggle(on), &live, &writes, &mut None)
+            forest.render(&p, &mut Toggle(on, 0), &live, &writes, &mut None)
         }
         .unwrap();
         assert_eq!(rows.len(), 512);
@@ -144,19 +145,34 @@ fn arm_programs_share_storage_and_preserve_initializer_order() {
 }
 
 #[test]
-fn invalid_initializer_on_a_closed_arm_is_refused_at_lowering() {
+fn invalid_initializer_is_refused_on_first_entry() {
     let mut p = plan();
     let offset = p.slots[1].init.offset;
     p.code.to_mut()[offset as usize] = 0xff;
-    let expected = lower(p.code(p.slots[1].init)).err().unwrap();
-    assert_eq!(
-        (TAB_REGIONS.lower)(&p, lower, None, None, None).err(),
-        Some(expected)
-    );
+    let program = (TAB_REGIONS.lower)(&p, lower, None, None, None).unwrap();
+    let forest = program.downcast_ref::<Forest>().unwrap();
+    let mut live = Instances::default();
+    for show in [false, true] {
+        let result = forest.render(
+            &p,
+            &mut Toggle(show, 0),
+            &live,
+            &Default::default(),
+            &mut None,
+        );
+        if show {
+            assert_eq!(
+                result.err().unwrap().constraint(),
+                Some("regions.arm-bindings")
+            );
+        } else {
+            live = result.unwrap().1;
+        }
+    }
 }
 
 #[test]
-fn closed_fields_and_arguments_are_validated_before_mount() {
+fn malformed_hidden_fields_and_arguments_refuse_entry_before_the_first_read() {
     let p = components();
     let (n, _) = allocations::live();
     let program = (TAB_REGIONS.lower)(&p, lower, None, None, None).unwrap();
@@ -190,11 +206,23 @@ fn closed_fields_and_arguments_are_validated_before_mount() {
     for code in [field, p.arg(arg).expr] {
         let mut broken = p.clone();
         broken.code.to_mut()[code.offset as usize] = 0xff;
-        let expected = lower(broken.code(code)).err().unwrap();
-        assert_eq!(
-            (TAB_REGIONS.lower)(&broken, lower, None, None, None).err(),
-            Some(expected)
-        );
+        let program = (TAB_REGIONS.lower)(&broken, lower, None, None, None).unwrap();
+        let forest = program.downcast_ref::<Forest>().unwrap();
+        let mut live = Instances::default();
+        for show in [false, true, true, false] {
+            let mut scope = Toggle(show, 0);
+            let result = forest.render(&broken, &mut scope, &live, &Default::default(), &mut None);
+            if show {
+                let error = result.err().expect("malformed arm mounted");
+                assert_eq!(error.constraint(), Some("regions.arm-bindings"));
+            } else {
+                let (rows, next) = result.unwrap();
+                assert_eq!(rows[0].row.text.as_ref().unwrap().text(), "closed");
+                live = next;
+            }
+            // Only the selector may read visible. The first text reads it again if it runs.
+            assert_eq!(scope.1, 1);
+        }
     }
 }
 
@@ -249,9 +277,9 @@ fn check_remounts(p: &Plan) {
     }
     let program = (TAB_REGIONS.lower)(p, counted, None, None, None).unwrap();
     let forest = program.downcast_ref::<Forest>().unwrap();
-    let checked = CALLS.take();
+    let selector = p.regions.iter().find(|r| r.parent.is_some()).unwrap();
+    assert_eq!(CALLS.take(), [p.code_at(selector.subject).to_vec()]);
     let mut live = Default::default();
-    let mut used = std::collections::BTreeSet::new();
     let shown = &[
         "shared", "shared", "shared", "other", "other", "shared", "shared",
     ][..];
@@ -259,13 +287,19 @@ fn check_remounts(p: &Plan) {
     // Only the two distinct conditional strings need steps. The visibility
     // slot and both forwarded props load directly, including on remount.
     for (open, expected, count) in [
-        (false, hidden, 0),
-        (true, shown, 2),
+        (false, hidden, 1),
+        (true, shown, 6),
         (false, hidden, 0),
         (true, shown, 0),
     ] {
         let (rows, next) = forest
-            .render(p, &mut Toggle(open), &live, &Default::default(), &mut None)
+            .render(
+                p,
+                &mut Toggle(open, 0),
+                &live,
+                &Default::default(),
+                &mut None,
+            )
             .unwrap();
         assert_eq!(
             rows.iter()
@@ -276,9 +310,12 @@ fn check_remounts(p: &Plan) {
         );
         let calls = CALLS.take();
         assert_eq!(calls.len(), count, "{calls:?}");
-        for body in calls {
-            assert!(body.len() > 6, "lowered a direct load {body:?}");
-            assert!(checked.contains(&body) && used.insert(body));
+        if open && !calls.is_empty() {
+            let (checks, steps) = calls.split_at(4);
+            assert_ne!(steps[0], steps[1]);
+            for body in steps {
+                assert!(body.len() > 6 && checks.contains(body));
+            }
         }
         live = next;
     }

@@ -1121,12 +1121,24 @@ another binding shares its result. In the repeated caption test, moving a
 caption across the page boundary preserves the verdict and costs at most
 four bytes of extra allocation per added binding on average.
 
-A region forest validates each distinct bytecode body once, including bodies
-in closed arms. One temporary bit per string pool entry records which
-string literals it checked. A literal string, number, Boolean, unit or
-empty option followed by a return supplies its value directly. Other
-expressions share the steps selected on first use across fields, region
-subjects and keys, local initializers and component arguments.
+Plan admission checks the wire format, linked product bodies and binding
+shapes in every arm. Mount reads the admission count for `opcode.LoadIndex`
+to decide whether moving a kept row can change its fields.
+
+The region forest checks the root interval against the evaluator at mount.
+On first entry to an arm or slot fill, check its local initializers, node
+bindings, component arguments and called definitions before running any
+of them. Check each nested selector and key with its enclosing group.
+Check the selected child arm at its own entry. A failed check leaves the
+arm unchecked and refuses the turn. Row shortcuts may replay only checked
+arms. The forest keeps two bits per arm for frame ownership and successful
+entry checks. The first 32 arms fit in one word.
+
+Equal bytecode bodies share a check within each entry. A literal string,
+number, Boolean, unit or empty option followed by a return supplies its
+value directly. Other expressions share the steps selected on first use
+across fields, region subjects and keys, local initializers and component
+arguments.
 
 Build the child index in two passes. Each four-byte site identifies the
 declaration table and row. Equal sibling orders keep table and row order.
@@ -1141,9 +1153,9 @@ Ordinary and panel renders walk the same sites. Both initialize
 an arm in slot order so each initializer can read the slots before it, even
 when other arms own intervening slots. A held panel defers that work until
 selection. The 1,024-arm fixture in `forest_storage` retains at most eight
-allocations before render, excluding the plan. The 2,000 repeated rows in
-`template_bodies` require ten validation calls. Giving each additional row
-a distinct label costs at most one extra allocation per row during lowering.
+allocations before render, excluding the plan. In `template_bodies`, raising
+the number of hidden rows from 1,000 to 2,000 adds no forest allocations
+during lowering, whether labels repeat or are distinct.
 
 The mounted argument cache holds at most 256 spans and 4,096 lowered
 steps. Evict the oldest spans first. A body larger than the step limit

@@ -1,4 +1,4 @@
-//! A forest lowers each distinct binding body once and shares it among equal bindings.
+//! Each arm checks distinct bodies once and shares steps across equal bindings.
 use exact_core_eval::{lower, Step};
 use exact_core_link::{admit, boot};
 use exact_plan::{ActionsId, Code, Opcode, Plan};
@@ -109,6 +109,44 @@ fn a_malformed_shared_body_is_refused_at_boot() {
     assert!(start(&p).is_err());
 }
 
+#[test]
+fn a_missing_direct_load_refuses_the_reveal_and_preserves_the_previous_scene() {
+    use exact_core_plan::{boot_selected, ActionError, StyleColumn};
+    use exact_plan::{SlotsId, Value};
+    let plan = compile(
+        r#"component App:
+  state show = false
+  state label = "new"
+  action reveal:
+    show = true
+  view:
+    column:
+      if show:
+        text label
+      else:
+        text "old"
+"#,
+    );
+    let mut links = exact_core_link::dynamic(StyleColumn::Web);
+    links.body.lower = |body| {
+        if body == [Opcode::LoadSlot as u8, 1, 0, 0, 0, Opcode::Return as u8] {
+            return Err("unlinked slot read".into());
+        }
+        lower(body)
+    };
+    let mut session = boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+    for _ in 0..2 {
+        let failure = session.action(ActionsId(0), &[]).unwrap_err();
+        assert!(
+            matches!(failure, ActionError::Trap(ref trap)
+            if trap.constraint() == Some("regions.arm-bindings")),
+            "{failure:?}"
+        );
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Bool(false)));
+        assert_eq!(visible(&session), ["old"]);
+    }
+}
+
 /// Boot allocations and retained bytes per row, and forest allocations for the extra rows.
 fn boot_cost(distinct: bool) -> (f64, f64, usize) {
     let at = |rows| {
@@ -141,9 +179,9 @@ fn flat_tables_bound_boot_cost_for_repeated_and_distinct_text() {
     );
     assert!(equal < 12.0, "{equal} allocations per repeated row");
     assert!(equal_held < 180.0 && distinct_held < 180.0);
-    // Each new string needs one temporary instruction pair for validation.
+    // Closed labels require no temporary instruction pairs.
     println!("extra forest allocations: {repeated_forest} repeated, {distinct_forest} distinct");
-    assert!(distinct_forest <= repeated_forest + ROWS / 2);
+    assert_eq!((distinct_forest, repeated_forest), (0, 0));
 }
 
 fn check_lowering(p: &Plan) {
@@ -154,34 +192,45 @@ fn check_lowering(p: &Plan) {
         CALLS.with_borrow_mut(|calls| calls.push(wire.to_vec()));
         lower(wire)
     }
+    // The component fixture enters its definitions with the only conditional.
+    // The document checks the row, the open arm and the closed arm separately.
     let mut expected = BTreeSet::new();
-    for binding in p.bindings.iter() {
-        expected.insert(p.code(binding.expr));
+    for node in p.nodes.iter() {
+        let group = node.arm.filter(|_| p.component_uses.is_empty());
+        for id in node.bindings.iter() {
+            expected.insert((group, p.code(p.binding(id).expr)));
+        }
     }
-    for region in &p.regions {
-        expected.insert(p.code(region.subject));
-        if region.kind == exact_plan::RegionKind::Each {
-            expected.insert(p.code(region.key));
+    for (region, component) in p.regions.iter().zip(p.component_regions()) {
+        if !component {
+            expected.insert((None, p.code(region.subject)));
+            if region.kind == exact_plan::RegionKind::Each {
+                expected.insert((None, p.code(region.key)));
+            }
         }
     }
     for arg in &p.args {
-        expected.insert(p.code(arg.expr));
+        expected.insert((None, p.code(arg.expr)));
     }
     for slot in &p.slots {
         if slot.owner.is_some() {
-            expected.insert(p.code(slot.init));
+            expected.insert((None, p.code(slot.init)));
         }
     }
-    (exact_core_plan::REGIONS.lower)(p, counted, None, None, None).unwrap();
+    let mut links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    links.regions.as_mut().unwrap().lower = |plan, _, styles, columns, template| {
+        (exact_core_plan::REGIONS.lower)(plan, counted, styles, columns, template)
+    };
+    let mut session =
+        exact_core_plan::boot_selected(p, 1, Default::default(), "/", 0., links).unwrap();
+    if !p.actions.is_empty() {
+        session.action(ActionsId(0), &[]).unwrap();
+    }
     let mut calls = CALLS.take();
-    println!(
-        "{} lower calls for {} distinct bodies",
-        calls.len(),
-        expected.len()
-    );
-    assert_eq!(calls.len(), expected.len());
+    let mut bodies: Vec<_> = expected.into_iter().map(|(_, body)| body).collect();
     calls.sort_unstable();
-    assert_eq!(calls, expected.into_iter().collect::<Vec<_>>());
+    bodies.sort_unstable();
+    assert_eq!(calls, bodies);
 }
 
 #[test]
@@ -196,7 +245,7 @@ fn repeated_rows_lower_each_distinct_body_once() {
     p.code.to_mut().extend(bytes);
     p.bindings.to_mut()[i].expr.offset = offset;
     check_lowering(&p);
-    // String indices with the same low six bits each need their own check.
+    // Every distinct label needs its own check.
     check_lowering(&compile(&source(128, true)));
 }
 

@@ -176,11 +176,6 @@ impl<S: Placement> WindowHook for core::cell::RefCell<S> {
     }
 }
 
-/// Whether any body of the plan reads an occurrence's index.
-pub(crate) fn reads_index(p: &Plan) -> bool {
-    crate::code::any_instruction(p, |ins| ins.op == Opcode::LoadIndex)
-}
-
 /// The frame address of an occurrence of the region at `path`, as its render names it.
 fn prefix(path: &str, identity: &str) -> String {
     exact_core_regions::template::address(path, identity)
@@ -208,7 +203,6 @@ pub(crate) struct Fns {
     /// The instances a patch leaves, when they differ from those that stand.
     pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
-    pub reads_index: fn(&Plan) -> bool,
     /// The nodes a patch rendered, for the unit tests' work checks.
     #[cfg(test)]
     pub rendered: fn(&dyn Any) -> usize,
@@ -274,7 +268,6 @@ pub(crate) const FNS: Fns = Fns {
     },
     staged: |patch| patch.downcast_ref::<Patch>()?.staged_instances(),
     reads_any: |kept, changed| rows(kept).reads_any(changed.iter()),
-    reads_index,
     #[cfg(test)]
     rendered: |patch| patch.downcast_ref::<Patch>().map_or(0, |p| p.rendered),
     #[cfg(debug_assertions)]

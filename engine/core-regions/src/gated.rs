@@ -262,6 +262,7 @@ impl<G: Gate> Walk<'_, G> {
         let Some(arm) = p.regions[at.region as usize].arms.iter().nth(at.branch) else {
             return Ok(());
         };
+        forest.check_arm(p, arm.0)?;
         let prefix = at.prefix;
         run.charge(p, prefix.len(), at.subject_pc)?;
         // Checks replay in the row frame. Even a stateless branch shifts item depth.
@@ -557,6 +558,7 @@ impl<G: Gate> Walk<'_, G> {
                     if let Some((context, fill_arm, caller_path)) =
                         slots.fill(sl.def.0, run.hook.as_deref())
                     {
+                        forest.check_arm(p, fill_arm)?;
                         let slot_path = address_tag(&path, b's', slot_idx);
                         let mut caller = run.caller(context, scope);
                         self.without_row(true, |this| {

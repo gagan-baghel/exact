@@ -627,8 +627,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             BTreeSet::new()
         };
-        let positions = (keyed.is_some() || !regions.is_empty())
-            && link.kept.is_some_and(|k| (k.fns.reads_index)(p));
+        let positions =
+            (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new(&state, links, program.as_ref(), positions, &publish_row)
         });

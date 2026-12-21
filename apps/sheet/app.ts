@@ -383,8 +383,8 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
           result = typeof e === "string" ? e : "#ERROR!"
         }
       }
-      // Prefix sums include one separator per cell. A rectangle needs four
-      // lookups and drops the final separator before checking the copy limit.
+      // Count one separator per cell. Copy and export decide whether
+      // the last row needs its terminator.
       const size = byteLength(source)
       sources += size + 1
       values += (computed ? byteLength(result) : size) + 1

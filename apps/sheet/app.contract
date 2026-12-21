@@ -148,7 +148,8 @@ component SheetApp:
   derive bytesThroughBottom = bytesAt(tableRows, bottom, right, showFormulas) - bytesAt(tableRows, bottom, left - 1, showFormulas)
   derive bytesAboveTop = bytesAt(tableRows, top - 1, right, showFormulas) - bytesAt(tableRows, top - 1, left - 1, showFormulas)
   derive selectedBytes = bytesThroughBottom - bytesAboveTop
-  derive tooLarge = selectedBytes - 1 > 65536
+  derive copyEnd = left == right && top < bottom && readCell(tableRows, bottom, right).source == "" ? "\n" : ""
+  derive tooLarge = selectedBytes - 1 + copyEnd.length > 65536
   derive canClear = canFill && selectedBytes > (bottom - top + 1) * (right - left + 1)
   derive canSum = canFill && lineSelected && draft == "" && destination.address != "" && destination.source == "" && !confirming && !growsDown && !growsRight && !tooLarge
   action requestClose:
@@ -260,7 +261,8 @@ component SheetApp:
     scrollIntoView("grid", 0, block="start")
   action copyCell:
     let rows = tableRows.slice(top, bottom + 1)
-    copyText(rows.map(line => line.cells.slice(left, right + 1).map(item => showFormulas ? item.source : displayed(item)).join("\t")).join("\n"))
+    let text = rows.map(line => line.cells.slice(left, right + 1).map(item => showFormulas ? item.source : displayed(item)).join("\t")).join("\n")
+    copyText(text + copyEnd)
   action saveCopy:
     if !interrupted && !pending(sheet) && sheet.tsv != "":
       saveFile("export", text=sheet.tsv, suggestedName="Table.tsv")

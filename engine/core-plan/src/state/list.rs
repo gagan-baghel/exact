@@ -387,7 +387,6 @@ const FNS: rows::Fns = rows::Fns {
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
     reads_any: |stored, cells| list(stored).reads_any(cells),
-    reads_index: rows::reads_index,
     #[cfg(test)]
     rendered: |patch| {
         patch

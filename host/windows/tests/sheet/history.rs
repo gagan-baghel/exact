@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn seeded_copy_keeps_the_last_blank_when_pasting_a_column() {
+    let table = "4\t1\n\t2\n\t3";
+    let (mut app, rx) = open_with_wake(table);
+    let (send, copied) = mpsc::channel();
+    app.host
+        .on_copy(move |text| send.send(text.to_owned()).unwrap());
+    click(&mut app, "column-A");
+    click(&mut app, "copy");
+    let text = copied.try_recv().unwrap();
+    assert_eq!(text, "4\n\n\n");
+    click(&mut app, "column-B");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let change = draft.replace(0..0, &text).unwrap().unwrap();
+    app.deliver(app.targets().edit(change), |f, _| Ok(f))
+        .unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), "4\t4\n\t\n\t");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), table);
+}
+
+#[test]
+fn seeded_copy_counts_the_last_blank_at_the_byte_limit() {
+    let rows = format!("{}x\n", "茶".repeat(85)).repeat(254);
+    for length in [241, 242] {
+        let input = format!("{rows}{}\n=1/3\n\n", "x".repeat(length));
+        let mut app = open(&input);
+        let (send, copied) = mpsc::channel();
+        app.host
+            .on_copy(move |text| send.send(text.to_owned()).unwrap());
+        click(&mut app, "all");
+        assert_eq!(app.host.find("copy-limit").is_some(), length == 242);
+        click(&mut app, "copy");
+        if length == 241 {
+            let text = copied.try_recv().unwrap();
+            assert_eq!(text.len(), 65536);
+            assert!(text.ends_with("\n\n"));
+        } else {
+            assert!(copied.try_recv().is_err());
+        }
+        click(&mut app, "toggle");
+        click(&mut app, "copy");
+        assert_eq!(copied.try_recv().unwrap(), input);
+    }
+}
+
+#[test]
 fn seeded_overlapping_fills_keep_the_last_source_at_the_edit_limit() {
     let mut edits = Vec::new();
     for n in 1..=64 {

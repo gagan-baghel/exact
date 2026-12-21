@@ -96,7 +96,6 @@ const FNS: rows::Fns = rows::Fns {
         }
         None => (rows::FNS.reads_any)(kept, changed),
     },
-    reads_index: rows::FNS.reads_index,
     #[cfg(test)]
     rendered: |patch| match patch.downcast_ref::<TabPatch>() {
         Some(t) => (rows::FNS.rendered)(t.rows.as_ref()),
