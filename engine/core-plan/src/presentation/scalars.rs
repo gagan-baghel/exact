@@ -1,6 +1,6 @@
 //! Check the value reaching an open edge or stacking binding, including
 //! assignments made after launch. Closed alternatives use the baked parser.
-use crate::{code::external_slot, parse_scalar_open, BindingKey};
+use crate::{code::external_slot, parse_scalar_open, BindingKey, Declaration};
 use exact_plan::{
     bytecode::instructions_of, BindingsId, BindingsRow, Code, Opcode, Plan, SlotsId, Stdlib, StrId,
     TypeKind, Value,
@@ -14,6 +14,7 @@ enum Form<'a> {
     Natural,
     Integer,
     Number,
+    IndexText(i32),
     Digits,
     IntegerText,
     NumberText,
@@ -98,8 +99,12 @@ impl<'p> Check<'p> {
             Constant(n) => parse_scalar_open(self.plan, self.binding, &Value::Number(n)).is_some(),
             Natural | Integer | Accepted => true,
             Number => !self.binding.is_style(StyleId::ZIndex),
-            Digits | IntegerText => self.binding.is_style(StyleId::ZIndex),
-            Literal(s) => parse_scalar_open(self.plan, self.binding, &Value::str(s)).is_some(),
+            IndexText(_) | Digits | IntegerText => self.binding.is_style(StyleId::ZIndex),
+            Literal(s) => match parse_scalar_open(self.plan, self.binding, &Value::str(s)) {
+                Some(Declaration::Set(value)) => value.edge_scalar().is_some(),
+                Some(Declaration::Paint(_)) => true,
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -189,11 +194,13 @@ impl<'p> Check<'p> {
         let width = !self.binding.is_style(StyleId::ZIndex);
         match (left, right) {
             (Literal(""), form) | (form, Literal("")) => form,
+            (Literal(s), IndexText(n)) => format!("{s}{n}").parse().map_or(Unknown, IndexText),
+            (IndexText(n), Literal(s)) => format!("{n}{s}").parse().map_or(Unknown, IndexText),
             (Literal(s), Digits) if digits(s) => Digits,
             (Literal(s), Digits) if s.strip_prefix(['-', '+']).is_some_and(digits) => IntegerText,
             (Literal(s), Digits) if s.strip_suffix('.').is_some_and(digits) => NumberText,
             (Digits | IntegerText | NumberText, Literal(s)) if width => {
-                let Some(tail) = s.strip_suffix("px").or_else(|| s.strip_suffix("rem")) else {
+                let Some(tail) = s.strip_suffix("px") else {
                     return Unknown;
                 };
                 if tail.is_empty()
@@ -307,6 +314,9 @@ impl<'p> Check<'p> {
                     let form = match call {
                         Stdlib::ToString => match args[0] {
                             v if v.numeric() && !self.accepts(v) => Unknown,
+                            Constant(n) if self.binding.is_style(StyleId::ZIndex) => {
+                                IndexText(n as i32)
+                            }
                             v if v.natural() => Digits,
                             v if v.integer() => IntegerText,
                             v if v.numeric() => NumberText,

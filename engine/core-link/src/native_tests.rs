@@ -353,10 +353,13 @@ component Tile(size: string, order: number):
     let seeds = [
         (r#""linear-gradient(red, blue)""#, "paint"),
         ("width = `0.${n}px`", "width = `0.${n}`"),
+        ("width = `0.${n}px`", "width = `0.${n}rem`"),
+        ("width = `0.${n}px`", r#"width = "1rem""#),
         ("size=`0.${n}px`", "size=`0.${n}`"),
         ("level = `${n}`", "level = `0.${n}`"),
         ("order=(n + 2)", "order=(n / 2)"),
         ("order=(n + 2)", "order=(n + 2147483647)"),
+        ("z-index=`-${n}`", "z-index=`214748365${n}`"),
         ("n = n + 1", "n = n / 2"),
         ("[1, 2] key=item", "[1, 2.5] key=item"),
         ("(1 - i)", "`0.${i}`"),

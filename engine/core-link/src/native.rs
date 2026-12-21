@@ -500,7 +500,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = AndroidPrese
             Gap::BorderWidth => (
                 "host.android.paint.border-width".into(),
                 "Android cannot verify this border width is a length.".into(),
-                "Use a nonnegative number or include the unit in the string, for example `0.5px`.".into(),
+                "Use a nonnegative number or a string in pixels, for example `0.5px`.".into(),
             ),
             Gap::ZIndex => (
                 "host.android.paint.z-index".into(),
